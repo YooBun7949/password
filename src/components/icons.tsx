@@ -138,3 +138,54 @@ export function TrashIcon({ size }: { size?: number }) {
     </Svg>
   );
 }
+
+export function MonitorIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <rect x="3.5" y="4.5" width="17" height="11.5" rx="2" />
+      <path d="M9 20h6" />
+      <path d="M12 16v4" />
+    </Svg>
+  );
+}
+
+export function SunIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.8v2.2" />
+      <path d="M12 19v2.2" />
+      <path d="M4.5 4.5 6 6" />
+      <path d="M18 18l1.5 1.5" />
+      <path d="M2.8 12H5" />
+      <path d="M19 12h2.2" />
+      <path d="M4.5 19.5 6 18" />
+      <path d="M18 6l1.5-1.5" />
+    </Svg>
+  );
+}
+
+export function MoonIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M20 14.5A8.2 8.2 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
+    </Svg>
+  );
+}
+
+export function ChevronIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="m6 9 6 6 6-6" />
+    </Svg>
+  );
+}
+
+export function UndoIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M9 13 4 8l5-5" />
+      <path d="M4 8h9.5a6.5 6.5 0 0 1 0 13H10" />
+    </Svg>
+  );
+}

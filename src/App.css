@@ -1120,86 +1120,445 @@ textarea::placeholder {
   outline-offset: 2px;
 }
 
-/* ---------- 深色模式（跟随系统） ---------- */
+/* ---------- 主题切换 ---------- */
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    color: #f1f5f9;
-    background-color: #0f172a;
+.theme-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-sunken);
+  flex-shrink: 0;
+}
 
-    --bg: #0f172a;
-    --surface: #192134;
-    --surface-sunken: #10192e;
-    --surface-hover: #1e2942;
-    --border: rgba(255, 255, 255, 0.09);
-    --border-strong: rgba(255, 255, 255, 0.18);
-    --text: #f1f5f9;
-    --text-soft: #cbd5e1;
-    --text-muted: #94a3b8;
-    --primary: #10b981;
-    --primary-hover: #34d399;
-    --on-primary: #04231a;
-    --accent: #34d399;
-    --accent-soft: rgba(52, 211, 153, 0.12);
-    --accent-border: rgba(52, 211, 153, 0.35);
-    --danger: #f87171;
-    --danger-soft: rgba(248, 113, 113, 0.12);
-    --danger-border: rgba(248, 113, 113, 0.28);
-    --warn: #fbbf24;
-    --warn-soft: rgba(251, 191, 36, 0.12);
-    --warn-border: rgba(251, 191, 36, 0.26);
-    --star: #fbbf24;
-    --ring: rgba(52, 211, 153, 0.65);
-    --ring-soft: rgba(52, 211, 153, 0.18);
-    --seg-empty: rgba(255, 255, 255, 0.14);
-    --shadow-sm: none;
-    --shadow-md: none;
+.theme-switch__item {
+  width: 30px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.theme-switch__item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.theme-switch__item[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------- 密码库维护操作 ---------- */
+
+.vault-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.banner-ok {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+
+.import-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-sunken);
+}
+
+.import-info p {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.import-info span {
+  flex-shrink: 0;
+}
+
+.import-info code {
+  color: var(--text-soft);
+  word-break: break-all;
+}
+
+/* ---------- 条目分组 / 账号行 ---------- */
+
+.entry-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color 0.16s ease;
+}
+
+.entry-group:hover {
+  border-color: var(--border-strong);
+}
+
+.group__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 10px;
+}
+
+.group__toggle {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.group__toggle:hover {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+
+.group__toggle svg {
+  transition: transform 0.18s ease;
+}
+
+.group__toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.group__spacer {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.group__title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.group__fill {
+  flex: 1;
+  min-width: 8px;
+}
+
+.accounts {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px 4px;
+  border-top: 1px solid var(--border);
+}
+
+.account {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.account:last-child {
+  border-bottom: 0;
+}
+
+.account__main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.account__line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.85rem;
+}
+
+.account__user {
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account__user--empty {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.account__url {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.icon-btn:hover {
+  border-color: var(--border);
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+
+.account__secret {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.account__secret code {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-sunken);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  word-break: break-all;
+}
+
+.account__secret code.is-open {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.account__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.account__actions {
+  display: flex;
+  gap: 2px;
+  align-items: flex-start;
+}
+
+.entry-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(56vh, 480px);
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* ---------- 撤销删除 ---------- */
+
+.undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 40;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(92vw, 520px);
+  padding: 10px 12px 10px 16px;
+  border-radius: 12px;
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.5);
+  font-size: 0.83rem;
+  animation: undo-in 0.18s ease-out;
+}
+
+.undo-bar__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.undo-bar__action {
+  padding: 5px 12px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.undo-bar__action:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme="dark"] .undo-bar__action:hover {
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.undo-bar__close {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.undo-bar__close:hover {
+  opacity: 1;
+}
+
+@keyframes undo-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
   }
-
-  .app {
-    background:
-      radial-gradient(900px 320px at 50% -80px, rgba(16, 185, 129, 0.08), transparent 72%),
-      var(--bg);
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
   }
+}
 
-  .brand-mark {
-    color: #d1fae5;
-    background: linear-gradient(150deg, #1e3a5f, #101a2e);
-    border: 1px solid var(--border);
-  }
+/* ---------- 深色主题（跟随系统 / 手动选择） ---------- */
 
-  .tab:hover:not([aria-selected="true"]) {
-    background: rgba(255, 255, 255, 0.05);
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  color: #f1f5f9;
+  background-color: #0f172a;
 
-  .tab[aria-selected="true"] {
-    box-shadow: inset 0 0 0 1px var(--border-strong);
-  }
+  --bg: #0f172a;
+  --surface: #192134;
+  --surface-sunken: #10192e;
+  --surface-hover: #1e2942;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text: #f1f5f9;
+  --text-soft: #cbd5e1;
+  --text-muted: #94a3b8;
+  --primary: #10b981;
+  --primary-hover: #34d399;
+  --on-primary: #04231a;
+  --accent: #34d399;
+  --accent-soft: rgba(52, 211, 153, 0.12);
+  --accent-border: rgba(52, 211, 153, 0.35);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.12);
+  --danger-border: rgba(248, 113, 113, 0.28);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.12);
+  --warn-border: rgba(251, 191, 36, 0.26);
+  --star: #fbbf24;
+  --ring: rgba(52, 211, 153, 0.65);
+  --ring-soft: rgba(52, 211, 153, 0.18);
+  --seg-empty: rgba(255, 255, 255, 0.14);
+  --shadow-sm: none;
+  --shadow-md: none;
+}
 
-  .strength__seg--level-1 {
-    background: #f87171;
-  }
+:root[data-theme="dark"] .app {
+  background:
+    radial-gradient(900px 320px at 50% -80px, rgba(16, 185, 129, 0.08), transparent 72%),
+    var(--bg);
+}
 
-  .strength__seg--level-2 {
-    background: #fbbf24;
-  }
+:root[data-theme="dark"] .brand-mark {
+  color: #d1fae5;
+  background: linear-gradient(150deg, #1e3a5f, #101a2e);
+  border: 1px solid var(--border);
+}
 
-  .strength__seg--level-3 {
-    background: #34d399;
-  }
+:root[data-theme="dark"] .tab:hover:not([aria-selected="true"]) {
+  background: rgba(255, 255, 255, 0.05);
+}
 
-  .strength__seg--level-4 {
-    background: #10b981;
-  }
+:root[data-theme="dark"] .tab[aria-selected="true"] {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
 
-  .modal {
-    background: rgba(3, 7, 18, 0.62);
-  }
+:root[data-theme="dark"] .theme-switch__item[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
 
-  .modal__card {
-    box-shadow: none;
-  }
+:root[data-theme="dark"] .strength__seg--level-1 {
+  background: #f87171;
+}
+
+:root[data-theme="dark"] .strength__seg--level-2 {
+  background: #fbbf24;
+}
+
+:root[data-theme="dark"] .strength__seg--level-3 {
+  background: #34d399;
+}
+
+:root[data-theme="dark"] .strength__seg--level-4 {
+  background: #10b981;
+}
+
+:root[data-theme="dark"] .modal {
+  background: rgba(3, 7, 18, 0.62);
+}
+
+:root[data-theme="dark"] .modal__card {
+  box-shadow: none;
 }
 
 /* ---------- 响应式 ---------- */

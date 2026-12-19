@@ -87,6 +87,9 @@ pub fn run() {
             commands::set_favorite,
             commands::copy_secret,
             commands::copy_entry_password,
+            commands::export_backup,
+            commands::import_backup,
+            commands::change_master_password,
         ])
         .setup(|app| {
             session::load_last(app.handle());

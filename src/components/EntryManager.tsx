@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   CATEGORY_LABELS,
   allTags,
   copyEntryPassword,
+  copySecret,
   deleteEntry,
   getEntry,
   revealEntryPassword,
@@ -15,18 +16,28 @@ import {
   type EntryInput,
   type EntryView,
 } from "../lib/vault";
+import { generatePassword } from "../lib/password";
+import { loadGeneratorConfig } from "../lib/generatorSettings";
 import {
+  ChevronIcon,
   CopyIcon,
   EyeIcon,
   EyeOffIcon,
   PencilIcon,
   PlusIcon,
+  RefreshIcon,
   SearchIcon,
   StarIcon,
   TrashIcon,
+  UndoIcon,
 } from "./icons";
 
 const CATEGORIES: Category[] = ["website", "server", "database", "other"];
+
+/** 显示密码后自动隐藏的时长，与剪贴板清空策略保持一致 */
+const REVEAL_HIDE_MS = 30_000;
+/** 删除撤销窗口 */
+const UNDO_WINDOW_MS = 5_000;
 
 type Draft = {
   id?: string;
@@ -113,6 +124,32 @@ function toInput(draft: Draft): EntryInput {
   };
 }
 
+type EntryGroup = {
+  key: string;
+  title: string;
+  entries: EntryView[];
+};
+
+/** 纯渲染层聚合：先由后端完成搜索/分类/标签/收藏过滤，再按标题分组 */
+function groupEntries(entries: EntryView[]): EntryGroup[] {
+  const groups = new Map<string, EntryGroup>();
+  for (const entry of entries) {
+    const title = entry.title.trim();
+    const key = title.toLocaleLowerCase();
+    const existing = groups.get(key);
+    if (existing) {
+      existing.entries.push(entry);
+    } else {
+      groups.set(key, { key, title, entries: [entry] });
+    }
+  }
+  return Array.from(groups.values());
+}
+
+function unique<T>(items: T[]): T[] {
+  return Array.from(new Set(items));
+}
+
 function EntryManager({ onChanged }: { onChanged: () => void }) {
   const [entries, setEntries] = useState<EntryView[]>([]);
   const [tags, setTags] = useState<string[]>([]);
@@ -121,11 +158,38 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
   const [tag, setTag] = useState<string>("all");
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Draft | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [undo, setUndo] = useState<EntryDetail | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const revealTimers = useRef<Record<string, number>>({});
+  const undoTimer = useRef<number | null>(null);
+
+  const clearRevealTimer = useCallback((id: string) => {
+    const timer = revealTimers.current[id];
+    if (timer) {
+      window.clearTimeout(timer);
+      delete revealTimers.current[id];
+    }
+  }, []);
+
+  const clearUndoTimer = useCallback(() => {
+    if (undoTimer.current !== null) {
+      window.clearTimeout(undoTimer.current);
+      undoTimer.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      Object.keys(revealTimers.current).forEach((id) => clearRevealTimer(id));
+      clearUndoTimer();
+    };
+  }, [clearRevealTimer, clearUndoTimer]);
 
   const refresh = useCallback(async () => {
     try {
@@ -135,28 +199,32 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
       ]);
       setEntries(list);
       setTags(tagList);
+      Object.keys(revealTimers.current).forEach((id) => clearRevealTimer(id));
       setRevealed({});
     } catch (err) {
       setError(String(err));
     }
-  }, [query, category, tag, favoriteOnly]);
+  }, [query, category, tag, favoriteOnly, clearRevealTimer]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
+  const groups = useMemo(() => groupEntries(entries), [entries]);
+
   const summary = useMemo(() => {
     const favorites = entries.filter((entry) => entry.favorite).length;
-    return `${entries.length} 条结果 · ${favorites} 条收藏`;
-  }, [entries]);
+    return `${entries.length} 条结果 · ${groups.length} 个标题 · ${favorites} 条收藏`;
+  }, [entries, groups]);
 
   const flash = (text: string) => {
     setMessage(text);
-    window.setTimeout(() => setMessage(""), 1800);
+    window.setTimeout(() => setMessage(""), 2000);
   };
 
   const handleReveal = async (id: string) => {
     if (revealed[id] !== undefined) {
+      clearRevealTimer(id);
       setRevealed((prev) => {
         const next = { ...prev };
         delete next[id];
@@ -167,6 +235,16 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     try {
       const password = await revealEntryPassword(id);
       setRevealed((prev) => ({ ...prev, [id]: password }));
+      clearRevealTimer(id);
+      // 30 秒后自动重新隐藏，与剪贴板清空策略一致
+      revealTimers.current[id] = window.setTimeout(() => {
+        setRevealed((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        delete revealTimers.current[id];
+      }, REVEAL_HIDE_MS);
     } catch (err) {
       setError(String(err));
     }
@@ -176,6 +254,16 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     try {
       await copyEntryPassword(id);
       flash("密码已复制，30 秒后自动清空");
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleCopyText = async (text: string | null, label: string) => {
+    if (!text) return;
+    try {
+      await copySecret(text);
+      flash(`${label}已复制，30 秒后自动清空`);
     } catch (err) {
       setError(String(err));
     }
@@ -226,16 +314,47 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
   const handleDelete = async (id: string) => {
     setBusy(true);
     try {
+      // 删除前先取完整明细，撤销时按原 id 原样写回
+      const detail = await getEntry(id);
       await deleteEntry(id);
       setConfirmDelete(null);
+      setUndo(detail);
+      clearUndoTimer();
+      undoTimer.current = window.setTimeout(() => setUndo(null), UNDO_WINDOW_MS);
       await refresh();
       onChanged();
-      flash("已删除");
     } catch (err) {
       setError(String(err));
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleUndoDelete = async () => {
+    if (!undo) return;
+    setBusy(true);
+    try {
+      await saveEntry(toInput(toDraft(undo)));
+      setUndo(null);
+      clearUndoTimer();
+      await refresh();
+      onChanged();
+      flash("已恢复删除的条目");
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGeneratePassword = () => {
+    const config = loadGeneratorConfig();
+    const next = generatePassword(config.length, config.options);
+    if (!next) {
+      setError("随机密码页签没有勾选任何字符类型");
+      return;
+    }
+    updateDraft({ password: next });
   };
 
   const updateDraft = (patch: Partial<Draft>) => {
@@ -308,113 +427,210 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
         </p>
       )}
 
-      <ul className="entry-list">
-        {entries.length === 0 && <li className="entry-empty">还没有匹配的条目</li>}
-        {entries.map((entry) => {
-          const isRevealed = revealed[entry.id] !== undefined;
+      <div className="entry-groups">
+        {groups.length === 0 && <div className="entry-empty">还没有匹配的条目</div>}
+        {groups.map((group) => {
+          const multiple = group.entries.length > 1;
+          const isCollapsed = multiple && collapsed[group.key] === true;
+          const groupTags = unique(group.entries.flatMap((entry) => entry.tags));
+          const groupCategories = unique(group.entries.map((entry) => entry.category));
           return (
-            <li key={entry.id} className="entry">
-              <button
-                type="button"
-                className={entry.favorite ? "star-btn star-btn--on" : "star-btn"}
-                aria-label={entry.favorite ? "取消收藏" : "设为收藏"}
-                aria-pressed={entry.favorite}
-                onClick={() => handleToggleFavorite(entry)}
-              >
-                <StarIcon size={16} filled={entry.favorite} />
-              </button>
-
-              <div className="entry__body">
-                <div className="entry__row">
-                  <div className="entry__ident">
-                    <h3 className="entry__title">{entry.title}</h3>
-                    <div className="entry__chips">
-                      <span className="chip">{CATEGORY_LABELS[entry.category]}</span>
-                      {entry.tags.map((item) => (
-                        <span key={item} className="chip chip--tag">
-                          {item}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="entry__actions">
-                    <button
-                      type="button"
-                      className="btn btn--tiny btn--ghost"
-                      onClick={() => handleEdit(entry.id)}
-                    >
-                      <PencilIcon size={13} />
-                      编辑
-                    </button>
-                    {confirmDelete === entry.id ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn--tiny btn--danger"
-                          disabled={busy}
-                          onClick={() => handleDelete(entry.id)}
-                        >
-                          确认删除
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--tiny btn--quiet"
-                          onClick={() => setConfirmDelete(null)}
-                        >
-                          取消
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn--tiny btn--quiet"
-                        onClick={() => setConfirmDelete(entry.id)}
-                      >
-                        <TrashIcon size={13} />
-                        删除
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="entry__secret-row">
-                  <code className={isRevealed ? "entry__secret entry__secret--open" : "entry__secret"}>
-                    {revealed[entry.id] ?? "••••••••"}
-                  </code>
+            <section
+              key={group.key}
+              className="entry-group"
+              aria-label={`${group.title}（${group.entries.length} 个账号）`}
+            >
+              <div className="group__head">
+                {multiple ? (
                   <button
                     type="button"
-                    className="btn btn--tiny btn--quiet"
-                    onClick={() => handleReveal(entry.id)}
+                    className="group__toggle"
+                    aria-expanded={!isCollapsed}
+                    aria-label={isCollapsed ? "展开账号" : "收起账号"}
+                    onClick={() =>
+                      setCollapsed((prev) => ({ ...prev, [group.key]: !isCollapsed }))
+                    }
                   >
-                    {isRevealed ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
-                    {isRevealed ? "隐藏" : "显示"}
+                    <ChevronIcon size={15} />
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn--tiny btn--quiet"
-                    onClick={() => handleCopy(entry.id)}
-                  >
-                    <CopyIcon size={13} />
-                    复制
-                  </button>
-                </div>
-
-                {(entry.username || entry.host || entry.url || entry.notes_preview) && (
-                  <div className="entry__meta">
-                    {entry.username && <span>{entry.username}</span>}
-                    {entry.host && <span>{entry.host}</span>}
-                    {entry.url && <span>{entry.url}</span>}
-                    {entry.notes_preview && (
-                      <span className="entry__notes">{entry.notes_preview}</span>
-                    )}
-                  </div>
+                ) : (
+                  <span className="group__spacer" aria-hidden="true" />
                 )}
+                <h3 className="group__title">{group.title}</h3>
+                <div className="group__chips">
+                  {groupCategories.map((item) => (
+                    <span key={item} className="chip">
+                      {CATEGORY_LABELS[item]}
+                    </span>
+                  ))}
+                  {groupTags.map((item) => (
+                    <span key={item} className="chip chip--tag">
+                      {item}
+                    </span>
+                  ))}
+                </div>
+                <span className="group__fill" aria-hidden="true" />
+                {multiple && <span className="count">{group.entries.length} 个账号</span>}
               </div>
-            </li>
+
+              {!isCollapsed && (
+                <ul className="accounts">
+                  {group.entries.map((entry) => {
+                    const isRevealed = revealed[entry.id] !== undefined;
+                    return (
+                      <li key={entry.id} className="account">
+                        <button
+                          type="button"
+                          className={entry.favorite ? "star-btn star-btn--on" : "star-btn"}
+                          aria-label={entry.favorite ? "取消收藏" : "设为收藏"}
+                          aria-pressed={entry.favorite}
+                          onClick={() => handleToggleFavorite(entry)}
+                        >
+                          <StarIcon size={15} filled={entry.favorite} />
+                        </button>
+
+                        <div className="account__main">
+                          <div className="account__line">
+                            <span
+                              className={
+                                entry.username ? "account__user" : "account__user account__user--empty"
+                              }
+                            >
+                              {entry.username || "未填写账号"}
+                            </span>
+                            {entry.username && (
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                aria-label="复制账号"
+                                title="复制账号"
+                                onClick={() => handleCopyText(entry.username, "账号")}
+                              >
+                                <CopyIcon size={12} />
+                              </button>
+                            )}
+                            {entry.url && (
+                              <span className="account__url" title={entry.url}>
+                                {entry.url}
+                              </span>
+                            )}
+                            {entry.url && (
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                aria-label="复制网址"
+                                title="复制网址"
+                                onClick={() => handleCopyText(entry.url, "网址")}
+                              >
+                                <CopyIcon size={12} />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="account__secret">
+                            <code className={isRevealed ? "is-open" : undefined}>
+                              {revealed[entry.id] ?? "••••••••"}
+                            </code>
+                            <button
+                              type="button"
+                              className="btn btn--tiny btn--quiet"
+                              onClick={() => handleReveal(entry.id)}
+                            >
+                              {isRevealed ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+                              {isRevealed ? "隐藏" : "显示"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--tiny btn--quiet"
+                              onClick={() => handleCopy(entry.id)}
+                            >
+                              <CopyIcon size={13} />
+                              复制
+                            </button>
+                          </div>
+
+                          {(entry.host || entry.notes_preview) && (
+                            <div className="account__meta">
+                              {entry.host && <span>{entry.host}</span>}
+                              {entry.notes_preview && (
+                                <span className="entry__notes">{entry.notes_preview}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="account__actions">
+                          <button
+                            type="button"
+                            className="btn btn--tiny btn--ghost"
+                            onClick={() => handleEdit(entry.id)}
+                          >
+                            <PencilIcon size={13} />
+                            编辑
+                          </button>
+                          {confirmDelete === entry.id ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn--tiny btn--danger"
+                                disabled={busy}
+                                onClick={() => handleDelete(entry.id)}
+                              >
+                                确认删除
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--tiny btn--quiet"
+                                onClick={() => setConfirmDelete(null)}
+                              >
+                                取消
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn--tiny btn--quiet"
+                              onClick={() => setConfirmDelete(entry.id)}
+                            >
+                              <TrashIcon size={13} />
+                              删除
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
           );
         })}
-      </ul>
+      </div>
+
+      {undo && (
+        <div className="undo-bar" role="status">
+          <span className="undo-bar__text">已删除「{undo.title}」</span>
+          <button
+            type="button"
+            className="undo-bar__action"
+            onClick={handleUndoDelete}
+            disabled={busy}
+          >
+            <UndoIcon size={13} /> 撤销
+          </button>
+          <button
+            type="button"
+            className="undo-bar__close"
+            aria-label="关闭撤销提示"
+            onClick={() => {
+              setUndo(null);
+              clearUndoTimer();
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {editing && (
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="entry-form-title">
@@ -457,14 +673,26 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
                   onChange={(event) => updateDraft({ username: event.currentTarget.value })}
                 />
               </label>
-              <label className="field">
-                <span>密码</span>
-                <input
-                  type="text"
-                  value={editing.password}
-                  onChange={(event) => updateDraft({ password: event.currentTarget.value })}
-                />
-              </label>
+              <div className="field">
+                <span id="entry-password-label">密码</span>
+                <div className="field__row">
+                  <input
+                    type="text"
+                    aria-labelledby="entry-password-label"
+                    value={editing.password}
+                    onChange={(event) => updateDraft({ password: event.currentTarget.value })}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={handleGeneratePassword}
+                    title="按随机密码页签的当前参数生成"
+                  >
+                    <RefreshIcon size={14} />
+                    生成
+                  </button>
+                </div>
+              </div>
             </div>
 
             {editing.category === "website" && (

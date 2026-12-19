@@ -4,6 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>密码库</title>
+    <script>
+      // 首帧前决定主题，避免深色系统下出现浅色闪屏
+      (function () {
+        try {
+          var mode = localStorage.getItem("vault.theme");
+          var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.dataset.theme =
+            mode === "light" || mode === "dark" ? mode : dark ? "dark" : "light";
+        } catch (err) {
+          document.documentElement.dataset.theme = "light";
+        }
+      })();
+    </script>
   </head>
 
   <body>

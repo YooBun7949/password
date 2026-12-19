@@ -180,6 +180,35 @@ export function copySecret(text: string): Promise<void> {
   return invoke<void>("copy_secret", { text });
 }
 
+/** 导出加密备份，返回写入字节数 */
+export function exportBackup(dest: string): Promise<number> {
+  return invoke<number>("export_backup", { dest });
+}
+
+/** 导入加密备份并直接解锁 */
+export function importBackup(args: {
+  source: string;
+  dest: string;
+  password: string;
+}): Promise<VaultStatus> {
+  return invoke<VaultStatus>("import_backup", {
+    source: args.source,
+    dest: args.dest,
+    password: args.password,
+  });
+}
+
+/** 修改主密码：校验旧密码后整库重加密 */
+export function changeMasterPassword(args: {
+  oldPassword: string;
+  newPassword: string;
+}): Promise<VaultStatus> {
+  return invoke<VaultStatus>("change_master_password", {
+    oldPassword: args.oldPassword,
+    newPassword: args.newPassword,
+  });
+}
+
 export function copyEntryPassword(id: string): Promise<void> {
   return invoke<void>("copy_entry_password", { id });
 }

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  DEFAULT_LENGTH,
   MAX_LENGTH,
   MIN_LENGTH,
   estimateStrength,
@@ -9,16 +8,11 @@ import {
   type CharOptions,
   type Strength,
 } from "../lib/password";
+import { loadGeneratorConfig, saveGeneratorConfig } from "../lib/generatorSettings";
 import { copySecret } from "../lib/vault";
 import { CopyIcon, RefreshIcon } from "./icons";
 
-const DEFAULT_OPTIONS: CharOptions = {
-  lowercase: true,
-  uppercase: true,
-  numbers: true,
-  symbols: true,
-  excludeAmbiguous: false,
-};
+const INITIAL_CONFIG = loadGeneratorConfig();
 
 const OPTION_ITEMS: Array<{ key: keyof CharOptions; label: string; hint: string; wide?: boolean }> = [
   { key: "lowercase", label: "小写字母", hint: "a-z" },
@@ -59,13 +53,20 @@ function StrengthMeter({ strength }: { strength: Strength }) {
 }
 
 function PasswordGenerator() {
-  const [length, setLength] = useState(DEFAULT_LENGTH);
-  const [options, setOptions] = useState<CharOptions>(DEFAULT_OPTIONS);
-  const [password, setPassword] = useState(() => generatePassword(DEFAULT_LENGTH, DEFAULT_OPTIONS));
+  const [length, setLength] = useState(INITIAL_CONFIG.length);
+  const [options, setOptions] = useState<CharOptions>(INITIAL_CONFIG.options);
+  const [password, setPassword] = useState(() =>
+    generatePassword(INITIAL_CONFIG.length, INITIAL_CONFIG.options),
+  );
   const [copyState, setCopyState] = useState<CopyState>("idle");
 
   const poolSize = useMemo(() => getPoolSize(options), [options]);
   const strength = useMemo(() => estimateStrength(password, poolSize), [password, poolSize]);
+
+  // 参数同步到本地存储：条目编辑弹窗里的「生成」按同一份参数出密码
+  useEffect(() => {
+    saveGeneratorConfig({ length, options });
+  }, [length, options]);
 
   const regenerate = useCallback(() => {
     setPassword(generatePassword(length, options));
@@ -100,7 +101,7 @@ function PasswordGenerator() {
     <section className="card generator" aria-labelledby="generator-title">
       <header className="gen-head">
         <h2 id="generator-title">随机密码</h2>
-        <p>调整长度或字符类型后立即重新生成</p>
+        <p>调整后立即重新生成，条目编辑里的「生成」沿用这里的参数</p>
       </header>
 
       <div className={password ? "gen-result" : "gen-result gen-result--empty"}>

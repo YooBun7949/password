@@ -1,7 +1,8 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import PasswordGenerator from "./components/PasswordGenerator";
 import VaultPanel from "./components/VaultPanel";
-import { KeyIcon, ShieldIcon } from "./components/icons";
+import { KeyIcon, MonitorIcon, MoonIcon, ShieldIcon, SunIcon } from "./components/icons";
+import { applyTheme, loadThemeMode, saveThemeMode, watchSystemTheme, type ThemeMode } from "./lib/theme";
 import "./App.css";
 
 type TabKey = "vault" | "generator";
@@ -11,8 +12,48 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: "generator", label: "随机密码" },
 ];
 
+const THEME_OPTIONS: Array<{ key: ThemeMode; label: string }> = [
+  { key: "system", label: "跟随系统" },
+  { key: "light", label: "浅色" },
+  { key: "dark", label: "深色" },
+];
+
+function ThemeSwitch({ value, onChange }: { value: ThemeMode; onChange: (next: ThemeMode) => void }) {
+  return (
+    <div className="theme-switch" role="group" aria-label="主题">
+      {THEME_OPTIONS.map((option) => (
+        <button
+          key={option.key}
+          type="button"
+          className="theme-switch__item"
+          aria-label={option.label}
+          title={option.label}
+          aria-pressed={value === option.key}
+          onClick={() => onChange(option.key)}
+        >
+          {option.key === "system" && <MonitorIcon size={15} />}
+          {option.key === "light" && <SunIcon size={15} />}
+          {option.key === "dark" && <MoonIcon size={15} />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function App() {
   const [tab, setTab] = useState<TabKey>("vault");
+  const [theme, setTheme] = useState<ThemeMode>(() => loadThemeMode());
+
+  useEffect(() => {
+    applyTheme(theme);
+    saveThemeMode(theme);
+  }, [theme]);
+
+  // 「跟随系统」时实时响应系统深浅色变化
+  useEffect(() => {
+    if (theme !== "system") return;
+    return watchSystemTheme(() => applyTheme("system"));
+  }, [theme]);
 
   // 页签键盘切换：左右方向键在两项之间移动
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -37,6 +78,7 @@ function App() {
             <p>纯本地密码管理器 · 数据只保存在这台电脑上</p>
           </div>
           <span className="brand-tag">不联网 · 不上传</span>
+          <ThemeSwitch value={theme} onChange={setTheme} />
         </header>
 
         <div className="tabbar" role="tablist" aria-label="功能页签" onKeyDown={handleTabKeyDown}>

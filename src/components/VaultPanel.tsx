@@ -5,7 +5,10 @@ import { LockIcon, PlusIcon } from "./icons";
 import { estimateStrength, poolSizeForText, type Strength } from "../lib/password";
 import {
   LOCK_REASON_TEXT,
+  changeMasterPassword,
   createVault,
+  exportBackup,
+  importBackup,
   lockVault,
   onLocked,
   onTick,
@@ -70,9 +73,20 @@ function VaultPanel() {
 
   const [unlockPath, setUnlockPath] = useState("");
 
+  const [message, setMessage] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [newStrength, setNewStrength] = useState<Strength | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importSource, setImportSource] = useState("");
+  const [importDest, setImportDest] = useState("");
+
   const createPasswordRef = useRef<HTMLInputElement>(null);
   const createConfirmRef = useRef<HTMLInputElement>(null);
   const unlockPasswordRef = useRef<HTMLInputElement>(null);
+  const currentPasswordRef = useRef<HTMLInputElement>(null);
+  const newPasswordRef = useRef<HTMLInputElement>(null);
+  const newConfirmRef = useRef<HTMLInputElement>(null);
+  const importPasswordRef = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
     try {
@@ -196,6 +210,105 @@ function VaultPanel() {
     await refresh();
   };
 
+  const flash = (text: string) => {
+    setMessage(text);
+    window.setTimeout(() => setMessage(""), 3200);
+  };
+
+  // 导出加密备份：直接复制已加密的 .vault 字节，不经过明文
+  const handleExport = async () => {
+    setError("");
+    setMessage("");
+    const stamp = new Date().toISOString().slice(0, 10);
+    const picked = await save({
+      title: "导出加密备份",
+      defaultPath: `vault-backup-${stamp}.vault`,
+      filters: VAULT_FILTER,
+    });
+    if (typeof picked !== "string") return;
+    setBusy(true);
+    try {
+      const bytes = await exportBackup(picked);
+      flash(`加密备份已导出（${(bytes / 1024).toFixed(1)} KB）：${picked}`);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePickImport = async () => {
+    setError("");
+    setMessage("");
+    const source = await open({
+      title: "选择加密备份",
+      multiple: false,
+      directory: false,
+      filters: VAULT_FILTER,
+    });
+    if (typeof source !== "string") return;
+    const dest = await save({
+      title: "导入到新位置",
+      defaultPath: "导入的密码库.vault",
+      filters: VAULT_FILTER,
+    });
+    if (typeof dest !== "string") return;
+    setImportSource(source);
+    setImportDest(dest);
+    setImportOpen(true);
+  };
+
+  const handleImport = async (event: FormEvent) => {
+    event.preventDefault();
+    const password = importPasswordRef.current?.value ?? "";
+    setError("");
+    if (!password) return setError("请输入备份文件的主密码");
+    setBusy(true);
+    try {
+      const next = await importBackup({ source: importSource, dest: importDest, password });
+      setStatus(next);
+      setRemaining(next.remaining_secs);
+      setUnlockPath(next.path ?? "");
+      setImportOpen(false);
+      if (importPasswordRef.current) importPasswordRef.current.value = "";
+      flash(`已导入并解锁：${next.name ?? "密码库"}（${next.entry_count ?? 0} 条）`);
+    } catch (err) {
+      setError(String(err));
+      if (importPasswordRef.current) importPasswordRef.current.value = "";
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangePassword = async (event: FormEvent) => {
+    event.preventDefault();
+    const oldPassword = currentPasswordRef.current?.value ?? "";
+    const newPassword = newPasswordRef.current?.value ?? "";
+    const confirm = newConfirmRef.current?.value ?? "";
+    setError("");
+    if (!oldPassword) return setError("请输入当前主密码");
+    if (newPassword.length < 8) return setError("新主密码至少 8 位字符");
+    if (newPassword !== confirm) return setError("两次输入的新主密码不一致");
+    if (newPassword === oldPassword) return setError("新主密码不能与当前主密码相同");
+
+    setBusy(true);
+    try {
+      const next = await changeMasterPassword({ oldPassword, newPassword });
+      setStatus(next);
+      setRemaining(next.remaining_secs);
+      setChangingPassword(false);
+      setNewStrength(null);
+      if (currentPasswordRef.current) currentPasswordRef.current.value = "";
+      if (newPasswordRef.current) newPasswordRef.current.value = "";
+      if (newConfirmRef.current) newConfirmRef.current.value = "";
+      flash("主密码已更换：已用新密钥整库重加密并原子替换文件");
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!status) {
     return (
       <section className="card vault-auth">
@@ -250,6 +363,28 @@ function VaultPanel() {
             </div>
           </dl>
 
+          <div className="vault-tools">
+            <button type="button" className="btn btn--ghost" onClick={handleExport} disabled={busy}>
+              导出加密备份
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={handlePickImport} disabled={busy}>
+              导入备份
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => {
+                setError("");
+                setChangingPassword(true);
+              }}
+              disabled={busy}
+            >
+              修改主密码
+            </button>
+          </div>
+
+          {message && <p className="banner-ok">{message}</p>}
+
           {error && (
             <p className="alert" role="alert">
               {error}
@@ -257,7 +392,128 @@ function VaultPanel() {
           )}
         </section>
 
-        <EntryManager onChanged={refresh} />
+        <EntryManager key={status.path ?? "vault"} onChanged={refresh} />
+
+        {changingPassword && (
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="change-password-title">
+            <form className="card modal__card" onSubmit={handleChangePassword}>
+              <div className="modal__head">
+                <h2 id="change-password-title">修改主密码</h2>
+              </div>
+
+              {error && (
+                <p className="alert" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <label className="field">
+                <span>当前主密码</span>
+                <input
+                  type="password"
+                  ref={currentPasswordRef}
+                  autoComplete="current-password"
+                  placeholder="用于确认是本人操作"
+                />
+              </label>
+
+              <label className="field">
+                <span>新主密码</span>
+                <input
+                  type="password"
+                  ref={newPasswordRef}
+                  autoComplete="new-password"
+                  placeholder="至少 8 位"
+                  onInput={(event) => {
+                    const value = event.currentTarget.value;
+                    setNewStrength(
+                      value ? estimateStrength(value, poolSizeForText(value)) : null,
+                    );
+                  }}
+                />
+              </label>
+              <StrengthBar strength={newStrength} />
+
+              <label className="field">
+                <span>再次输入新主密码</span>
+                <input type="password" ref={newConfirmRef} autoComplete="new-password" />
+              </label>
+
+              <p className="muted">
+                会用新盐派生新密钥并整库重加密，再原子替换文件；任一步失败，原文件与当前会话保持可用。
+              </p>
+
+              <div className="form-actions">
+                <button type="submit" className="btn btn--primary" disabled={busy}>
+                  {busy ? "正在重加密…" : "确认更换"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--quiet"
+                  onClick={() => setChangingPassword(false)}
+                  disabled={busy}
+                >
+                  取消
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {importOpen && (
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title">
+            <form className="card modal__card" onSubmit={handleImport}>
+              <div className="modal__head">
+                <h2 id="import-title">导入加密备份</h2>
+              </div>
+
+              {error && (
+                <p className="alert" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <div className="import-info">
+                <p>
+                  <span>来源</span>
+                  <code>{importSource}</code>
+                </p>
+                <p>
+                  <span>保存到</span>
+                  <code>{importDest}</code>
+                </p>
+              </div>
+
+              <label className="field">
+                <span>备份主密码</span>
+                <input
+                  type="password"
+                  ref={importPasswordRef}
+                  autoComplete="current-password"
+                  placeholder="输入该备份的主密码"
+                />
+              </label>
+
+              <p className="muted">
+                导入会先校验文件格式与主密码，成功后再写入目标位置，并直接以这个库解锁。
+              </p>
+
+              <div className="form-actions">
+                <button type="submit" className="btn btn--primary" disabled={busy}>
+                  {busy ? "正在导入…" : "导入并解锁"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--quiet"
+                  onClick={() => setImportOpen(false)}
+                  disabled={busy}
+                >
+                  取消
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     );
   }
