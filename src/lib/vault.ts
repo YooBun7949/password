@@ -16,6 +16,7 @@ export type VaultStatus = {
   remaining_secs: number | null;
   kdf: VaultKdf | null;
   serial: number | null;
+  params_upgrade_pending: boolean;
   epoch: number;
 };
 
@@ -34,6 +35,73 @@ export const LOCK_REASON_TEXT: Record<string, string> = {
   manual: "已手动锁定",
   sleep: "系统唤醒后已自动锁定",
   exit: "窗口关闭，已锁定",
+};
+
+export type Category = "website" | "server" | "database" | "other";
+
+export const CATEGORY_LABELS: Record<Category, string> = {
+  website: "网站",
+  server: "服务器",
+  database: "数据库",
+  other: "其他",
+};
+
+export type EntryView = {
+  id: string;
+  category: Category;
+  title: string;
+  username: string | null;
+  url: string | null;
+  host: string | null;
+  port: number | null;
+  tags: string[];
+  favorite: boolean;
+  notes_preview: string;
+  updated_at: number;
+};
+
+export type CustomField = {
+  key: string;
+  value: string;
+  secret: boolean;
+};
+
+export type EntryDetail = {
+  id: string;
+  category: Category;
+  title: string;
+  username: string | null;
+  password: string;
+  notes: string;
+  tags: string[];
+  favorite: boolean;
+  url: string | null;
+  host: string | null;
+  port: number | null;
+  protocol: string | null;
+  auth_type: string | null;
+  engine: string | null;
+  database: string | null;
+  custom_fields: CustomField[];
+};
+
+export type EntryInput = {
+  id?: string;
+  category: Category;
+  title: string;
+  username?: string | null;
+  password: string;
+  notes: string;
+  tags: string[];
+  favorite: boolean;
+  url?: string | null;
+  host?: string | null;
+  port?: number | null;
+  protocol?: string | null;
+  auth_type?: string | null;
+  engine?: string | null;
+  database?: string | null;
+  custom_fields: CustomField[];
 };
 
 export function vaultStatus(): Promise<VaultStatus> {
@@ -67,6 +135,53 @@ export function unlockVault(args: { path: string; password: string }): Promise<V
     path: args.path,
     password: args.password,
   });
+}
+
+export function searchEntries(filters: {
+  query?: string;
+  category?: string;
+  tag?: string;
+  favoriteOnly?: boolean;
+}): Promise<EntryView[]> {
+  return invoke<EntryView[]>("search_entries", {
+    query: filters.query ?? "",
+    category: filters.category ?? "all",
+    tag: filters.tag ?? "all",
+    favoriteOnly: filters.favoriteOnly ?? false,
+  });
+}
+
+export function allTags(): Promise<string[]> {
+  return invoke<string[]>("all_tags");
+}
+
+export function getEntry(id: string): Promise<EntryDetail> {
+  return invoke<EntryDetail>("get_entry", { id });
+}
+
+export function revealEntryPassword(id: string): Promise<string> {
+  return invoke<string>("reveal_entry_password", { id });
+}
+
+export function saveEntry(input: EntryInput): Promise<VaultStatus> {
+  return invoke<VaultStatus>("save_entry", { input });
+}
+
+export function deleteEntry(id: string): Promise<VaultStatus> {
+  return invoke<VaultStatus>("delete_entry", { id });
+}
+
+export function setFavorite(id: string, favorite: boolean): Promise<VaultStatus> {
+  return invoke<VaultStatus>("set_favorite", { id, favorite });
+}
+
+/** 统一剪贴板通道（生成器与条目密码共用） */
+export function copySecret(text: string): Promise<void> {
+  return invoke<void>("copy_secret", { text });
+}
+
+export function copyEntryPassword(id: string): Promise<void> {
+  return invoke<void>("copy_entry_password", { id });
 }
 
 export function onLocked(handler: (payload: LockEvent) => void): Promise<UnlistenFn> {

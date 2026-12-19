@@ -8,6 +8,7 @@ import {
   getPoolSize,
   type CharOptions,
 } from "../lib/password";
+import { copySecret } from "../lib/vault";
 
 const DEFAULT_OPTIONS: CharOptions = {
   lowercase: true,
@@ -26,27 +27,8 @@ const OPTION_ITEMS: Array<{ key: keyof CharOptions; label: string; hint: string 
 ];
 
 async function copyToClipboard(text: string) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      // 剪贴板接口不可用时回退到 execCommand
-    }
-  }
-
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  const copied = document.execCommand("copy");
-  document.body.removeChild(textarea);
-  if (!copied) {
-    throw new Error("clipboard unavailable");
-  }
+  // 统一走 Rust 侧剪贴板通道（与条目密码共用，30 秒后自动清空）
+  await copySecret(text);
 }
 
 type CopyState = "idle" | "done" | "error";
@@ -102,7 +84,7 @@ function PasswordGenerator() {
         </button>
       </div>
       <p className="copy-status" role="status">
-        {copyState === "done" && "密码已复制到剪贴板"}
+        {copyState === "done" && "密码已复制，30 秒后自动清空"}
         {copyState === "error" && "当前环境无法访问剪贴板，请手动选中复制"}
       </p>
 

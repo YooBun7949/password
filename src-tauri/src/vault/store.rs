@@ -44,16 +44,34 @@ fn sibling(path: &Path, ext: &str) -> PathBuf {
 }
 
 /// 先备份旧文件为 `xxx.vault.bak`（同样走 tmp+rename），再原子替换目标文件。
+/// 任一步失败都会清理临时文件并保持原文件不变。
 pub fn write_atomic(path: &Path, header_bytes: &[u8; HEADER_LEN], ciphertext: &[u8]) -> Result<()> {
+    let tmp = sibling(path, "vault.tmp");
+    let bak_tmp = sibling(path, "vault.bak.tmp");
+
+    let result = swap_in_place(path, &tmp, &bak_tmp, header_bytes, ciphertext);
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(&bak_tmp);
+    }
+    result
+}
+
+fn swap_in_place(
+    path: &Path,
+    tmp: &Path,
+    bak_tmp: &Path,
+    header_bytes: &[u8; HEADER_LEN],
+    ciphertext: &[u8],
+) -> Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
         }
     }
 
-    let tmp = sibling(path, "vault.tmp");
     {
-        let mut file = File::create(&tmp)?;
+        let mut file = File::create(tmp)?;
         file.write_all(header_bytes)?;
         file.write_all(ciphertext)?;
         file.sync_all()?;
@@ -61,12 +79,18 @@ pub fn write_atomic(path: &Path, header_bytes: &[u8; HEADER_LEN], ciphertext: &[
 
     if path.exists() {
         let bak = sibling(path, "vault.bak");
-        let bak_tmp = sibling(path, "vault.bak.tmp");
-        fs::copy(path, &bak_tmp)?;
-        File::open(&bak_tmp)?.sync_all()?;
-        fs::rename(&bak_tmp, &bak)?;
+        fs::copy(path, bak_tmp)?;
+        // 必须以可写句柄打开才能 FlushFileBuffers（只读句柄会被拒绝）
+        {
+            let handle = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(bak_tmp)?;
+            handle.sync_all()?;
+        }
+        fs::rename(bak_tmp, &bak)?;
     }
 
-    fs::rename(&tmp, path)?;
+    fs::rename(tmp, path)?;
     Ok(())
 }

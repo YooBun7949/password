@@ -1,5 +1,6 @@
 //! 密码库加密核心：文件格式、KDF、AEAD、落盘与会话。
 
+pub mod clipboard;
 pub mod crypto;
 pub mod format;
 pub mod kdf;
@@ -27,6 +28,8 @@ pub enum VaultError {
     Codec,
     #[error("密码不能为空")]
     EmptyPassword,
+    #[error("没有已解锁的密码库")]
+    Locked,
     #[error("系统随机数不可用")]
     Random,
 }

@@ -9,24 +9,34 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use zeroize::Zeroizing;
 
+use crate::vault::clipboard::ClipboardMark;
 use crate::vault::format::Header;
+use crate::vault::kdf::KdfParams;
 use crate::vault::model::VaultDoc;
 
 pub const EVENT_LOCKED: &str = "vault:locked";
 pub const EVENT_TICK: &str = "vault:tick";
+
+/// 解锁时发现 header 参数与当前策略不一致，提前用新盐/新参数派生好的密钥，
+/// 下一次保存时直接切换（升级写回需要主密码，而主密码只在解锁时存在）。
+pub struct PendingUpgrade {
+    pub key: Zeroizing<[u8; 32]>,
+    pub salt: [u8; 32],
+    pub params: KdfParams,
+}
 
 pub struct VaultSession {
     pub path: PathBuf,
     pub name: String,
     pub header: Header,
     /// 解锁后常驻内存的会话密钥（保存时重新加密整库用），不返回前端
-    #[allow(dead_code)]
     pub key: Zeroizing<[u8; 32]>,
     pub doc: VaultDoc,
     pub serial: u64,
     /// 0 表示永不自动锁定
     pub auto_lock_secs: u64,
     pub last_activity: Instant,
+    pub pending: Option<PendingUpgrade>,
 }
 
 impl VaultSession {
@@ -52,6 +62,8 @@ pub struct VaultState {
     /// 每次锁定时递增，用于作废在途 IPC 响应
     pub epoch: AtomicU64,
     pub last: Mutex<Option<LastVault>>,
+    /// 最近一次由我们写入剪贴板的内容摘要，用于 30 秒后定向清空
+    pub clipboard: Mutex<Option<ClipboardMark>>,
 }
 
 impl VaultState {
@@ -60,6 +72,7 @@ impl VaultState {
             session: Mutex::new(None),
             epoch: AtomicU64::new(0),
             last: Mutex::new(None),
+            clipboard: Mutex::new(None),
         }
     }
 }
@@ -87,6 +100,7 @@ pub struct StatusPayload {
     pub remaining_secs: Option<u64>,
     pub kdf: Option<KdfStatus>,
     pub serial: Option<u64>,
+    pub params_upgrade_pending: bool,
     pub epoch: u64,
 }
 
@@ -119,6 +133,7 @@ pub fn status(state: &VaultState) -> StatusPayload {
                 p_cost: session.header.p_cost as u32,
             }),
             serial: Some(session.serial),
+            params_upgrade_pending: session.pending.is_some(),
             epoch,
         },
         None => {
@@ -132,6 +147,7 @@ pub fn status(state: &VaultState) -> StatusPayload {
                 remaining_secs: None,
                 kdf: None,
                 serial: None,
+                params_upgrade_pending: false,
                 epoch,
             }
         }
@@ -191,6 +207,9 @@ pub fn lock(app: &AppHandle, reason: &str) -> bool {
         name: Some(session.name.clone()),
     };
     let _ = app.emit(EVENT_LOCKED, payload);
+
+    // 锁定时若剪贴板仍是上次复制的密码，清掉
+    crate::vault::clipboard::clear_if_ours(app);
 
     // session 在此 drop：VaultDoc 走 ZeroizeOnDrop，key 走 Zeroizing
     drop(session);

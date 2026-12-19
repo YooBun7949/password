@@ -51,6 +51,10 @@ fn spawn_idle_watcher(app: tauri::AppHandle) {
                     session::lock(&app, "idle");
                 }
             }
+            drop(state);
+
+            // 剪贴板 30 秒自动清空（仅清空我们自己写入的内容）
+            vault::clipboard::tick(&app);
         }
     });
 }
@@ -66,6 +70,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(VaultState::new())
         .invoke_handler(tauri::generate_handler![
             commands::create_vault,
@@ -73,6 +78,15 @@ pub fn run() {
             commands::lock_vault,
             commands::vault_status,
             commands::touch_activity,
+            commands::search_entries,
+            commands::all_tags,
+            commands::get_entry,
+            commands::reveal_entry_password,
+            commands::save_entry,
+            commands::delete_entry,
+            commands::set_favorite,
+            commands::copy_secret,
+            commands::copy_entry_password,
         ])
         .setup(|app| {
             session::load_last(app.handle());
