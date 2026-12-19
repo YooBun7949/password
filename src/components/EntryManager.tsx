@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   CATEGORY_LABELS,
   allTags,
@@ -15,6 +15,16 @@ import {
   type EntryInput,
   type EntryView,
 } from "../lib/vault";
+import {
+  CopyIcon,
+  EyeIcon,
+  EyeOffIcon,
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  StarIcon,
+  TrashIcon,
+} from "./icons";
 
 const CATEGORIES: Category[] = ["website", "server", "database", "other"];
 
@@ -191,7 +201,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     }
   };
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!editing) return;
     if (!editing.title.trim()) {
@@ -233,22 +243,33 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
   };
 
   return (
-    <section className="card card--wide entries" aria-labelledby="entries-title">
-      <div className="vault__head">
-        <h2 id="entries-title">条目</h2>
-        <button type="button" className="primary" onClick={() => setEditing(emptyDraft())}>
+    <section className="card entries" aria-labelledby="entries-title">
+      <div className="entries__head">
+        <h2 id="entries-title">
+          条目
+          <span className="count">{entries.length}</span>
+        </h2>
+        <button type="button" className="btn btn--primary" onClick={() => setEditing(emptyDraft())}>
+          <PlusIcon size={14} />
           新建条目
         </button>
       </div>
 
-      <div className="filters">
-        <input
-          type="search"
-          value={query}
-          placeholder="搜索标题 / 账号 / 网址 / 主机 / 标签 / 备注"
-          onChange={(event) => setQuery(event.currentTarget.value)}
-        />
-        <select value={category} onChange={(event) => setCategory(event.currentTarget.value)}>
+      <div className="toolbar">
+        <div className="search">
+          <SearchIcon size={15} />
+          <input
+            type="search"
+            value={query}
+            placeholder="搜索标题 / 账号 / 网址 / 主机 / 标签 / 备注"
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+        </div>
+        <select
+          value={category}
+          aria-label="按分类筛选"
+          onChange={(event) => setCategory(event.currentTarget.value)}
+        >
           <option value="all">全部分类</option>
           {CATEGORIES.map((item) => (
             <option key={item} value={item}>
@@ -256,7 +277,11 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
             </option>
           ))}
         </select>
-        <select value={tag} onChange={(event) => setTag(event.currentTarget.value)}>
+        <select
+          value={tag}
+          aria-label="按标签筛选"
+          onChange={(event) => setTag(event.currentTarget.value)}
+        >
           <option value="all">全部标签</option>
           {tags.map((item) => (
             <option key={item} value={item}>
@@ -264,7 +289,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
             </option>
           ))}
         </select>
-        <label className="inline-check">
+        <label className="check check--inline">
           <input
             type="checkbox"
             checked={favoriteOnly}
@@ -274,7 +299,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
         </label>
       </div>
 
-      <p className="muted">{summary}</p>
+      <p className="entries__summary">{summary}</p>
 
       {message && <p className="notice">{message}</p>}
       {error && (
@@ -284,78 +309,117 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
       )}
 
       <ul className="entry-list">
-        {entries.length === 0 && <li className="muted">还没有匹配的条目</li>}
-        {entries.map((entry) => (
-          <li key={entry.id} className="entry">
-            <div className="entry__head">
+        {entries.length === 0 && <li className="entry-empty">还没有匹配的条目</li>}
+        {entries.map((entry) => {
+          const isRevealed = revealed[entry.id] !== undefined;
+          return (
+            <li key={entry.id} className="entry">
               <button
                 type="button"
-                className={entry.favorite ? "star star--on" : "star"}
+                className={entry.favorite ? "star-btn star-btn--on" : "star-btn"}
                 aria-label={entry.favorite ? "取消收藏" : "设为收藏"}
+                aria-pressed={entry.favorite}
                 onClick={() => handleToggleFavorite(entry)}
               >
-                {entry.favorite ? "★" : "☆"}
+                <StarIcon size={16} filled={entry.favorite} />
               </button>
-              <div className="entry__main">
-                <div className="entry__title">
-                  {entry.title}
-                  <span className="chip">{CATEGORY_LABELS[entry.category]}</span>
-                  {entry.tags.map((item) => (
-                    <span key={item} className="chip chip--tag">
-                      {item}
-                    </span>
-                  ))}
+
+              <div className="entry__body">
+                <div className="entry__row">
+                  <div className="entry__ident">
+                    <h3 className="entry__title">{entry.title}</h3>
+                    <div className="entry__chips">
+                      <span className="chip">{CATEGORY_LABELS[entry.category]}</span>
+                      {entry.tags.map((item) => (
+                        <span key={item} className="chip chip--tag">
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="entry__actions">
+                    <button
+                      type="button"
+                      className="btn btn--tiny btn--ghost"
+                      onClick={() => handleEdit(entry.id)}
+                    >
+                      <PencilIcon size={13} />
+                      编辑
+                    </button>
+                    {confirmDelete === entry.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn--tiny btn--danger"
+                          disabled={busy}
+                          onClick={() => handleDelete(entry.id)}
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--tiny btn--quiet"
+                          onClick={() => setConfirmDelete(null)}
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn--tiny btn--quiet"
+                        onClick={() => setConfirmDelete(entry.id)}
+                      >
+                        <TrashIcon size={13} />
+                        删除
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="entry__sub">
-                  {entry.username && <span>{entry.username}</span>}
-                  {entry.host && <span>{entry.host}</span>}
-                  {entry.url && <span>{entry.url}</span>}
-                  {entry.notes_preview && <span className="muted">{entry.notes_preview}</span>}
-                </div>
-                <div className="entry__secret">
-                  <code>{revealed[entry.id] ?? "••••••••"}</code>
-                  <button type="button" onClick={() => handleReveal(entry.id)}>
-                    {revealed[entry.id] !== undefined ? "隐藏" : "显示"}
+
+                <div className="entry__secret-row">
+                  <code className={isRevealed ? "entry__secret entry__secret--open" : "entry__secret"}>
+                    {revealed[entry.id] ?? "••••••••"}
+                  </code>
+                  <button
+                    type="button"
+                    className="btn btn--tiny btn--quiet"
+                    onClick={() => handleReveal(entry.id)}
+                  >
+                    {isRevealed ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+                    {isRevealed ? "隐藏" : "显示"}
                   </button>
-                  <button type="button" onClick={() => handleCopy(entry.id)}>
+                  <button
+                    type="button"
+                    className="btn btn--tiny btn--quiet"
+                    onClick={() => handleCopy(entry.id)}
+                  >
+                    <CopyIcon size={13} />
                     复制
                   </button>
                 </div>
-              </div>
-            </div>
 
-            <div className="entry__actions">
-              <button type="button" onClick={() => handleEdit(entry.id)}>
-                编辑
-              </button>
-              {confirmDelete === entry.id ? (
-                <>
-                  <button
-                    type="button"
-                    className="danger"
-                    disabled={busy}
-                    onClick={() => handleDelete(entry.id)}
-                  >
-                    确认删除
-                  </button>
-                  <button type="button" onClick={() => setConfirmDelete(null)}>
-                    取消
-                  </button>
-                </>
-              ) : (
-                <button type="button" onClick={() => setConfirmDelete(entry.id)}>
-                  删除
-                </button>
-              )}
-            </div>
-          </li>
-        ))}
+                {(entry.username || entry.host || entry.url || entry.notes_preview) && (
+                  <div className="entry__meta">
+                    {entry.username && <span>{entry.username}</span>}
+                    {entry.host && <span>{entry.host}</span>}
+                    {entry.url && <span>{entry.url}</span>}
+                    {entry.notes_preview && (
+                      <span className="entry__notes">{entry.notes_preview}</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ul>
 
       {editing && (
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="entry-form-title">
-          <form className="card modal__body" onSubmit={handleSubmit}>
-            <div className="vault__head">
+          <form className="card modal__card" onSubmit={handleSubmit}>
+            <div className="modal__head">
               <h2 id="entry-form-title">{editing.id ? "编辑条目" : "新建条目"}</h2>
             </div>
 
@@ -530,12 +594,10 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
                 <span>自定义字段</span>
                 <button
                   type="button"
+                  className="btn btn--tiny btn--ghost"
                   onClick={() =>
                     updateDraft({
-                      custom_fields: [
-                        ...editing.custom_fields,
-                        { key: "", value: "", secret: false },
-                      ],
+                      custom_fields: [...editing.custom_fields, { key: "", value: "", secret: false }],
                     })
                   }
                 >
@@ -563,7 +625,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
                       updateDraft({ custom_fields: next });
                     }}
                   />
-                  <label className="inline-check">
+                  <label className="check check--inline">
                     <input
                       type="checkbox"
                       checked={field.secret}
@@ -577,6 +639,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
                   </label>
                   <button
                     type="button"
+                    className="btn btn--tiny btn--quiet"
                     onClick={() =>
                       updateDraft({
                         custom_fields: editing.custom_fields.filter((_, i) => i !== index),
@@ -589,7 +652,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
               ))}
             </div>
 
-            <label className="inline-check">
+            <label className="check check--inline">
               <input
                 type="checkbox"
                 checked={editing.favorite}
@@ -598,11 +661,16 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
               收藏
             </label>
 
-            <div className="vault__actions">
-              <button type="submit" className="primary" disabled={busy}>
+            <div className="form-actions">
+              <button type="submit" className="btn btn--primary" disabled={busy}>
                 {busy ? "正在保存…" : "保存"}
               </button>
-              <button type="button" onClick={() => setEditing(null)} disabled={busy}>
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={() => setEditing(null)}
+                disabled={busy}
+              >
                 取消
               </button>
             </div>

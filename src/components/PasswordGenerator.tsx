@@ -7,8 +7,10 @@ import {
   generatePassword,
   getPoolSize,
   type CharOptions,
+  type Strength,
 } from "../lib/password";
 import { copySecret } from "../lib/vault";
+import { CopyIcon, RefreshIcon } from "./icons";
 
 const DEFAULT_OPTIONS: CharOptions = {
   lowercase: true,
@@ -18,12 +20,12 @@ const DEFAULT_OPTIONS: CharOptions = {
   excludeAmbiguous: false,
 };
 
-const OPTION_ITEMS: Array<{ key: keyof CharOptions; label: string; hint: string }> = [
+const OPTION_ITEMS: Array<{ key: keyof CharOptions; label: string; hint: string; wide?: boolean }> = [
   { key: "lowercase", label: "小写字母", hint: "a-z" },
   { key: "uppercase", label: "大写字母", hint: "A-Z" },
   { key: "numbers", label: "数字", hint: "0-9" },
   { key: "symbols", label: "符号", hint: "!@#$…" },
-  { key: "excludeAmbiguous", label: "排除易混字符", hint: "0/O、1/l/I 等" },
+  { key: "excludeAmbiguous", label: "排除易混字符", hint: "0/O、1/l/I 等", wide: true },
 ];
 
 async function copyToClipboard(text: string) {
@@ -32,6 +34,29 @@ async function copyToClipboard(text: string) {
 }
 
 type CopyState = "idle" | "done" | "error";
+
+function StrengthMeter({ strength }: { strength: Strength }) {
+  return (
+    <div className="strength">
+      <div className="strength__bar" role="img" aria-label={`密码强度：${strength.label}`}>
+        {[1, 2, 3, 4].map((segment) => (
+          <span
+            key={segment}
+            className={
+              segment <= strength.level
+                ? `strength__seg strength__seg--level-${strength.level}`
+                : "strength__seg strength__seg--empty"
+            }
+          />
+        ))}
+      </div>
+      <span className="strength__text">
+        {strength.label}
+        {strength.entropy > 0 && ` · 约 ${Math.round(strength.entropy)} bit`}
+      </span>
+    </div>
+  );
+}
 
 function PasswordGenerator() {
   const [length, setLength] = useState(DEFAULT_LENGTH);
@@ -73,67 +98,70 @@ function PasswordGenerator() {
 
   return (
     <section className="card generator" aria-labelledby="generator-title">
-      <h2 id="generator-title">密码生成器</h2>
+      <header className="gen-head">
+        <h2 id="generator-title">随机密码</h2>
+        <p>调整长度或字符类型后立即重新生成</p>
+      </header>
 
-      <div className="output">
-        <code className={password ? "password" : "password password--empty"} aria-live="polite">
-          {password || "请至少勾选一类字符"}
-        </code>
-        <button type="button" className="copy" onClick={handleCopy} disabled={!password}>
+      <div className={password ? "gen-result" : "gen-result gen-result--empty"}>
+        <code aria-live="polite">{password || "请至少勾选一类字符"}</code>
+        <StrengthMeter strength={strength} />
+      </div>
+
+      <div className="gen-toolbar">
+        <button type="button" className="btn btn--ghost" onClick={regenerate} disabled={!password}>
+          <RefreshIcon size={14} />
+          重新生成
+        </button>
+        <button
+          type="button"
+          className="btn btn--primary btn--copy"
+          onClick={handleCopy}
+          disabled={!password}
+        >
+          <CopyIcon size={14} />
           {copyState === "done" ? "已复制" : copyState === "error" ? "复制失败" : "复制"}
         </button>
       </div>
-      <p className="copy-status" role="status">
+
+      <p
+        className={copyState === "error" ? "copy-status copy-status--error" : "copy-status"}
+        role="status"
+      >
         {copyState === "done" && "密码已复制，30 秒后自动清空"}
         {copyState === "error" && "当前环境无法访问剪贴板，请手动选中复制"}
       </p>
 
-      <div className="strength">
-        <div className="strength__bar" role="img" aria-label={`密码强度：${strength.label}`}>
-          {[1, 2, 3, 4].map((segment) => (
-            <span
-              key={segment}
-              className={
-                segment <= strength.level
-                  ? `strength__seg strength__seg--level-${strength.level}`
-                  : "strength__seg strength__seg--empty"
-              }
-            />
-          ))}
+      <div className="gen-section">
+        <div className="gen-label">
+          <span id="length-label">长度</span>
+          <span className="len-value">{length}</span>
         </div>
-        <span className="strength__text">
-          强度：{strength.label}
-          {strength.entropy > 0 && `（约 ${Math.round(strength.entropy)} bit）`}
-        </span>
-      </div>
-
-      <label className="length">
-        <span>
-          长度 <strong>{length}</strong>
-        </span>
         <input
           type="range"
+          className="slider"
+          aria-labelledby="length-label"
           min={MIN_LENGTH}
           max={MAX_LENGTH}
           value={length}
           onChange={(event) => setLength(Number(event.currentTarget.value))}
         />
-      </label>
+      </div>
 
-      <fieldset className="options">
-        <legend>字符类型</legend>
-        {OPTION_ITEMS.map(({ key, label, hint }) => (
-          <label key={key} className="option">
-            <input type="checkbox" checked={options[key]} onChange={() => toggleOption(key)} />
-            <span>{label}</span>
-            <em>{hint}</em>
-          </label>
-        ))}
-      </fieldset>
-
-      <button type="button" className="regenerate" onClick={regenerate} disabled={!password}>
-        重新生成
-      </button>
+      <div className="gen-section">
+        <div className="gen-label">
+          <span id="chars-label">字符类型</span>
+        </div>
+        <div className="char-grid" role="group" aria-labelledby="chars-label">
+          {OPTION_ITEMS.map(({ key, label, hint, wide }) => (
+            <label key={key} className={wide ? "check check--wide" : "check"}>
+              <input type="checkbox" checked={options[key]} onChange={() => toggleOption(key)} />
+              <span>{label}</span>
+              <em>{hint}</em>
+            </label>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import EntryManager from "./EntryManager";
+import { LockIcon, PlusIcon } from "./icons";
 import { estimateStrength, poolSizeForText, type Strength } from "../lib/password";
 import {
   LOCK_REASON_TEXT,
@@ -34,7 +35,7 @@ function formatRemaining(secs: number | null): string {
 function StrengthBar({ strength }: { strength: Strength | null }) {
   const level = strength?.level ?? 0;
   return (
-    <div className="strength">
+    <div className="strength strength--form">
       <div className="strength__bar" role="img" aria-label={`密码强度：${strength?.label ?? "无"}`}>
         {[1, 2, 3, 4].map((segment) => (
           <span
@@ -197,8 +198,7 @@ function VaultPanel() {
 
   if (!status) {
     return (
-      <section className="card vault">
-        <h2>密码库</h2>
+      <section className="card vault-auth">
         <p className="muted">正在读取库状态…</p>
       </section>
     );
@@ -206,65 +206,78 @@ function VaultPanel() {
 
   if (status.state === "unlocked") {
     return (
-      <>
-        <section className="card vault">
-          <div className="vault__head">
-            <h2>{status.name ?? "密码库"}</h2>
-            <span className="badge badge--on">已解锁</span>
+      <div className="vault-view">
+        <section className="card vault-status" aria-label="密码库状态">
+          <div className="vault-status__head">
+            <div className="vault-status__title">
+              <span className="status-dot" aria-hidden="true" />
+              <h2>{status.name ?? "密码库"}</h2>
+              <span className="pill pill--ok">已解锁</span>
+            </div>
+            <button type="button" className="btn btn--ghost" onClick={handleLock}>
+              <LockIcon size={14} />
+              立即锁定
+            </button>
           </div>
-          <dl className="vault__meta">
+
+          <dl className="vault-status__meta">
             <div>
-              <dt>文件</dt>
-              <dd>
-                <code>{status.path}</code>
+              <dt>条目</dt>
+              <dd>{status.entry_count ?? 0}</dd>
+            </div>
+            <div>
+              <dt>自动锁定</dt>
+              <dd className={remaining !== null && remaining <= 30 ? "warn" : undefined}>
+                {status.auto_lock_secs === 0 ? "不会自动锁定" : `还有 ${formatRemaining(remaining)}`}
               </dd>
             </div>
             <div>
-              <dt>条目</dt>
-              <dd>{status.entry_count ?? 0} 条</dd>
-            </div>
-            <div>
-              <dt>KDF</dt>
+              <dt>密钥派生</dt>
               <dd>
                 {status.kdf
                   ? `Argon2id · ${Math.round(status.kdf.m_cost_kib / 1024)} MiB · t=${status.kdf.t_cost} · p=${status.kdf.p_cost}`
                   : "—"}
                 {status.params_upgrade_pending && (
-                  <span className="warn"> · 下次保存将升级为 64 MiB 参数</span>
+                  <span className="warn"> · 下次保存将升级为 64 MiB</span>
                 )}
               </dd>
             </div>
-            <div>
-              <dt>自动锁定</dt>
-              <dd className={remaining !== null && remaining <= 30 ? "warn" : undefined}>
-                {status.auto_lock_secs === 0
-                  ? "不会自动锁定"
-                  : `还有 ${formatRemaining(remaining)}`}
+            <div className="vault-status__path">
+              <dt>文件</dt>
+              <dd>
+                <code>{status.path}</code>
               </dd>
             </div>
           </dl>
-          <div className="vault__actions">
-            <button type="button" className="primary" onClick={handleLock}>
-              立即锁定
-            </button>
-          </div>
+
           {error && (
             <p className="alert" role="alert">
               {error}
             </p>
           )}
         </section>
+
         <EntryManager onChanged={refresh} />
-      </>
+      </div>
     );
   }
 
   return (
-    <section className="card vault">
-      <div className="vault__head">
-        <h2>密码库</h2>
-        <span className="badge">已锁定</span>
-      </div>
+    <section className="card vault-auth" aria-labelledby="vault-auth-title">
+      <header className="vault-auth__head">
+        <span className="vault-auth__icon" aria-hidden="true">
+          {creating ? <PlusIcon size={19} /> : <LockIcon size={19} />}
+        </span>
+        <div className="vault-auth__title">
+          <h2 id="vault-auth-title">{creating ? "新建密码库" : "解锁密码库"}</h2>
+          <p>
+            {creating
+              ? "选一个位置保存加密文件，主密码只在本机用于派生密钥。"
+              : "选择库文件并输入主密码，数据只会在这台电脑上解密。"}
+          </p>
+        </div>
+        {!creating && <span className="pill">已锁定</span>}
+      </header>
 
       {notice && <p className="notice">{notice}</p>}
 
@@ -280,7 +293,7 @@ function VaultPanel() {
                 placeholder="也可以直接粘贴或输入完整路径"
                 spellCheck={false}
               />
-              <button type="button" onClick={chooseNewPath}>
+              <button type="button" className="btn btn--ghost" onClick={chooseNewPath}>
                 选择…
               </button>
             </div>
@@ -295,9 +308,7 @@ function VaultPanel() {
               placeholder="至少 8 位"
               onInput={(event) => {
                 const value = event.currentTarget.value;
-                setMasterStrength(
-                  value ? estimateStrength(value, poolSizeForText(value)) : null,
-                );
+                setMasterStrength(value ? estimateStrength(value, poolSizeForText(value)) : null);
               }}
             />
           </label>
@@ -326,11 +337,16 @@ function VaultPanel() {
             主密码只用于本地派生密钥，忘记后无法找回；密钥派生固定使用 Argon2id（64 MiB / 3 轮 / 4 线程）。
           </p>
 
-          <div className="vault__actions">
-            <button type="submit" className="primary" disabled={busy}>
+          <div className="form-actions">
+            <button type="submit" className="btn btn--primary" disabled={busy}>
               {busy ? "正在创建…" : "创建并解锁"}
             </button>
-            <button type="button" onClick={() => setCreating(false)} disabled={busy}>
+            <button
+              type="button"
+              className="btn btn--quiet"
+              onClick={() => setCreating(false)}
+              disabled={busy}
+            >
               取消
             </button>
           </div>
@@ -347,7 +363,7 @@ function VaultPanel() {
                 placeholder="也可以直接粘贴或输入完整路径"
                 spellCheck={false}
               />
-              <button type="button" onClick={chooseExisting}>
+              <button type="button" className="btn btn--ghost" onClick={chooseExisting}>
                 浏览…
               </button>
             </div>
@@ -364,11 +380,16 @@ function VaultPanel() {
             />
           </label>
 
-          <div className="vault__actions">
-            <button type="submit" className="primary" disabled={busy || !unlockPath}>
+          <div className="form-actions">
+            <button type="submit" className="btn btn--primary" disabled={busy || !unlockPath}>
               {busy ? "正在解锁…" : "解锁"}
             </button>
-            <button type="button" onClick={() => setCreating(true)} disabled={busy}>
+            <button
+              type="button"
+              className="btn btn--quiet"
+              onClick={() => setCreating(true)}
+              disabled={busy}
+            >
               新建库…
             </button>
           </div>
