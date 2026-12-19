@@ -1,4 +1,5 @@
 mod commands;
+mod tray;
 mod vault;
 
 use std::time::{Duration, Instant, SystemTime};
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 use vault::session::{self, Tick, TickPayload, VaultState, EVENT_TICK};
+use vault::{appconfig, cleanup, scan};
 
 /// 每 1s 检查一次：休眠唤醒检测 + 闲置超时判定（判定权在 Rust 侧）
 fn spawn_idle_watcher(app: tauri::AppHandle) {
@@ -64,14 +66,13 @@ pub fn run() {
     let builder = tauri::Builder::default()
         // 单实例插件需最先注册：避免两个进程同时写同一个 .vault
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            tray::show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(VaultState::new())
+        .manage(appconfig::SettingsState::default())
+        .manage(scan::ScanControl::new())
         .invoke_handler(tauri::generate_handler![
             commands::create_vault,
             commands::unlock_vault,
@@ -90,15 +91,51 @@ pub fn run() {
             commands::export_backup,
             commands::import_backup,
             commands::change_master_password,
+            commands::totp_code,
+            commands::entry_password_history,
+            commands::duplicate_passwords,
+            commands::list_attachments,
+            commands::add_attachment,
+            commands::export_attachment,
+            commands::delete_attachment,
+            commands::recent_vaults,
+            commands::forget_vault,
+            commands::close_vault,
+            commands::app_settings,
+            commands::set_minimize_to_tray,
+            commands::scan_preset_roots,
+            commands::start_vault_scan,
+            commands::cancel_vault_scan,
+            commands::reveal_in_explorer,
         ])
         .setup(|app| {
-            session::load_last(app.handle());
-            spawn_idle_watcher(app.handle().clone());
+            let handle = app.handle().clone();
+            // 顺序很重要：先读设置与最近库，再做残留清理（清理要知道上次库目录）
+            appconfig::load(&handle);
+            session::load_recent(&handle);
+            let report = cleanup::sweep(&handle);
+            if !report.removed.is_empty() || !report.failed.is_empty() {
+                eprintln!(
+                    "[cleanup] 启动清理：删除 {} 个残留，失败 {} 个",
+                    report.removed.len(),
+                    report.failed.len()
+                );
+            }
+            tray::init(&handle)?;
+            spawn_idle_watcher(handle);
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                session::lock(&window.app_handle().clone(), "exit");
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle().clone();
+                if appconfig::minimize_to_tray(&app) {
+                    // 托盘常驻：只隐藏窗口，会话继续（自动锁定仍然生效）
+                    api.prevent_close();
+                    let _ = window.hide();
+                    eprintln!("[tray] 窗口已隐藏到托盘（设置里可关闭该行为）");
+                } else {
+                    session::lock(&app, "exit");
+                }
             }
         });
 

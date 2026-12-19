@@ -1,5 +1,8 @@
 //! `.vault` 文件头：116 字节固定布局，整体作为 AEAD 的 AAD。
 //!
+//! v2 起布局保持不变，版本号用于标记「载荷里带了附件/TOTP/密码历史分区」；
+//! v1 文件全部字段语义一致，因此可以直接按 v2 的读取路径解析，再在下次保存时升级。
+//!
 //! 布局（偏移 / 长度 / 字段）：
 //!   0   / 4  / magic "MVLT"
 //!   4   / 2  / format_version (u16 BE)
@@ -20,7 +23,10 @@
 use crate::vault::{Result, VaultError};
 
 pub const MAGIC: [u8; 4] = *b"MVLT";
-pub const FORMAT_VERSION: u16 = 1;
+/// 当前写出的格式版本
+pub const FORMAT_VERSION: u16 = 2;
+/// 仍可读取的最旧格式版本（v1 只读兼容，保存时平滑迁移到 v2）
+pub const MIN_FORMAT_VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 116;
 pub const TAG_LEN: usize = 16;
 pub const SALT_LEN: usize = 32;
@@ -49,6 +55,11 @@ pub struct Header {
 }
 
 impl Header {
+    /// 旧格式（v1）需要在下一次保存时升级为当前版本
+    pub fn needs_format_upgrade(&self) -> bool {
+        self.format_version < FORMAT_VERSION
+    }
+
     pub fn new(salt: [u8; SALT_LEN], vault_id: [u8; VAULT_ID_LEN], m: u32, t: u32, p: u8) -> Self {
         Self {
             format_version: FORMAT_VERSION,
@@ -97,6 +108,9 @@ impl Header {
         let format_version = u16::from_be_bytes([bytes[4], bytes[5]]);
         if format_version > FORMAT_VERSION {
             return Err(VaultError::UnsupportedVersion(format_version));
+        }
+        if format_version < MIN_FORMAT_VERSION {
+            return Err(VaultError::Corrupt("格式版本非法"));
         }
         let kdf_id = bytes[6];
         if kdf_id != KDF_ARGON2ID {

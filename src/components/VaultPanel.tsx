@@ -6,15 +6,19 @@ import { estimateStrength, poolSizeForText, type Strength } from "../lib/passwor
 import {
   LOCK_REASON_TEXT,
   changeMasterPassword,
+  closeVault,
   createVault,
   exportBackup,
+  forgetVault,
   importBackup,
   lockVault,
   onLocked,
   onTick,
+  recentVaults,
   touchActivity,
   unlockVault,
   vaultStatus,
+  type RecentVault,
   type VaultStatus,
 } from "../lib/vault";
 
@@ -79,6 +83,7 @@ function VaultPanel() {
   const [importOpen, setImportOpen] = useState(false);
   const [importSource, setImportSource] = useState("");
   const [importDest, setImportDest] = useState("");
+  const [recent, setRecent] = useState<RecentVault[]>([]);
 
   const createPasswordRef = useRef<HTMLInputElement>(null);
   const createConfirmRef = useRef<HTMLInputElement>(null);
@@ -90,9 +95,10 @@ function VaultPanel() {
 
   const refresh = async () => {
     try {
-      const next = await vaultStatus();
+      const [next, list] = await Promise.all([vaultStatus(), recentVaults()]);
       setStatus(next);
       setRemaining(next.remaining_secs);
+      setRecent(list);
       if (next.path) setUnlockPath(next.path);
     } catch (err) {
       setError(String(err));
@@ -208,6 +214,55 @@ function VaultPanel() {
   const handleLock = async () => {
     await lockVault("manual");
     await refresh();
+  };
+
+  // 关闭当前库：锁定 + 清掉「上次使用」，回到库列表
+  const handleCloseVault = async () => {
+    setBusy(true);
+    try {
+      await closeVault();
+      setNotice(LOCK_REASON_TEXT.close);
+      await refresh();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 解锁状态下新建第二个库：先关闭当前库，再进入新建表单
+  const handleStartNewVault = async () => {
+    setBusy(true);
+    try {
+      await closeVault();
+      setNewPath("");
+      setMasterStrength(null);
+      setCreating(true);
+      await refresh();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePickRecent = (item: RecentVault) => {    if (!item.exists) {
+      setError(`文件已不存在：${item.path}`);
+      return;
+    }
+    setError("");
+    setCreating(false);
+    setUnlockPath(item.path);
+    window.setTimeout(() => unlockPasswordRef.current?.focus(), 30);
+  };
+
+  const handleForgetRecent = async (path: string) => {
+    try {
+      const list = await forgetVault(path);
+      setRecent(list);
+    } catch (err) {
+      setError(String(err));
+    }
   };
 
   const flash = (text: string) => {
@@ -327,10 +382,20 @@ function VaultPanel() {
               <h2>{status.name ?? "密码库"}</h2>
               <span className="pill pill--ok">已解锁</span>
             </div>
-            <button type="button" className="btn btn--ghost" onClick={handleLock}>
-              <LockIcon size={14} />
-              立即锁定
-            </button>
+            <div className="vault-status__actions">
+              <button type="button" className="btn btn--ghost" onClick={handleLock}>
+                <LockIcon size={14} />
+                立即锁定
+              </button>
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={handleCloseVault}
+                disabled={busy}
+              >
+                关闭当前库
+              </button>
+            </div>
           </div>
 
           <dl className="vault-status__meta">
@@ -352,6 +417,15 @@ function VaultPanel() {
                   : "—"}
                 {status.params_upgrade_pending && (
                   <span className="warn"> · 下次保存将升级为 64 MiB</span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>格式</dt>
+              <dd>
+                v{status.format_version ?? 1}
+                {status.format_version !== null && status.format_version < 2 && (
+                  <span className="warn"> · 旧格式，下次保存自动迁移到 v2</span>
                 )}
               </dd>
             </div>
@@ -380,6 +454,9 @@ function VaultPanel() {
               disabled={busy}
             >
               修改主密码
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={handleStartNewVault} disabled={busy}>
+              新建另一个库
             </button>
           </div>
 
@@ -519,7 +596,43 @@ function VaultPanel() {
   }
 
   return (
-    <section className="card vault-auth" aria-labelledby="vault-auth-title">
+    <div className="vault-locked">
+      {recent.length > 0 && (
+        <section className="card recent" aria-labelledby="recent-title">
+          <div className="recent__head">
+            <h2 id="recent-title">
+              最近的密码库
+              <span className="count">{recent.length}</span>
+            </h2>
+            <p className="muted">只记录路径与名称，不含任何密码；点击即可填入下面的解锁表单。</p>
+          </div>
+          <ul className="recent__list">
+            {recent.map((item) => (
+              <li
+                key={item.path}
+                className={item.path === unlockPath ? "recent__item is-active" : "recent__item"}
+              >
+                <button type="button" className="recent__pick" onClick={() => handlePickRecent(item)}>
+                  <span className="recent__name">{item.name}</span>
+                  <code className="recent__path">{item.path}</code>
+                  {!item.exists && <span className="pill pill--warn">文件不存在</span>}
+                </button>
+                <button
+                  type="button"
+                  className="recent__remove"
+                  aria-label={`从最近列表移除 ${item.name}`}
+                  title="从最近列表移除（不会删除库文件）"
+                  onClick={() => handleForgetRecent(item.path)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="card vault-auth" aria-labelledby="vault-auth-title">
       <header className="vault-auth__head">
         <span className="vault-auth__icon" aria-hidden="true">
           {creating ? <PlusIcon size={19} /> : <LockIcon size={19} />}
@@ -657,7 +770,8 @@ function VaultPanel() {
           {error}
         </p>
       )}
-    </section>
+      </section>
+    </div>
   );
 }
 

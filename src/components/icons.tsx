@@ -189,3 +189,20 @@ export function UndoIcon({ size }: { size?: number }) {
     </Svg>
   );
 }
+
+export function GearIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l1.7-1.3-1.9-3.2-2 .8a7.6 7.6 0 0 0-2.6-1.5L14.2 3h-3.8l-.4 2.3A7.6 7.6 0 0 0 7.4 6.8l-2-.8-1.9 3.2L5.2 10.5a7.6 7.6 0 0 0 0 3l-1.7 1.3 1.9 3.2 2-.8a7.6 7.6 0 0 0 2.6 1.5l.4 2.3h3.8l.4-2.3a7.6 7.6 0 0 0 2.6-1.5l2 .8 1.9-3.2-1.7-1.3Z" />
+    </Svg>
+  );
+}
+
+export function FolderIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.7l1.8 2h7.5a2 2 0 0 1 2 2v7.9a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V7.5Z" />
+    </Svg>
+  );
+}

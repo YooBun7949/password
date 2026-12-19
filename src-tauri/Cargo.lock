@@ -2551,6 +2551,7 @@ dependencies = [
  "ciborium",
  "getrandom 0.4.4",
  "hkdf",
+ "hmac",
  "serde",
  "serde_json",
  "sha2",

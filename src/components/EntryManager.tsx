@@ -1,20 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import TotpBadge from "./TotpBadge";
 import {
   CATEGORY_LABELS,
+  addAttachment,
   allTags,
   copyEntryPassword,
   copySecret,
+  deleteAttachment,
   deleteEntry,
+  duplicatePasswords,
+  entryPasswordHistory,
+  exportAttachment,
   getEntry,
+  listAttachments,
   revealEntryPassword,
   saveEntry,
   searchEntries,
   setFavorite,
+  type AttachmentKind,
+  type AttachmentMeta,
   type Category,
   type CustomField,
+  type DuplicateGroup,
   type EntryDetail,
   type EntryInput,
   type EntryView,
+  type HistoryItem,
+  type TotpConfig,
 } from "../lib/vault";
 import { generatePassword } from "../lib/password";
 import { loadGeneratorConfig } from "../lib/generatorSettings";
@@ -56,6 +69,7 @@ type Draft = {
   engine: string;
   database: string;
   custom_fields: CustomField[];
+  totp: string;
 };
 
 function emptyDraft(): Draft {
@@ -75,7 +89,26 @@ function emptyDraft(): Draft {
     engine: "",
     database: "",
     custom_fields: [],
+    totp: "",
   };
+}
+
+/** 把已保存的 TOTP 还原成可编辑文本：默认参数下直接用密钥，否则还原成 otpauth URI */
+function totpToInput(totp: TotpConfig | null): string {
+  if (!totp) return "";
+  const isDefault =
+    totp.period === 30 && totp.digits === 6 && totp.algorithm === "sha1" && !totp.issuer && !totp.account;
+  if (isDefault) return totp.secret;
+
+  const params = new URLSearchParams({
+    secret: totp.secret,
+    period: String(totp.period),
+    digits: String(totp.digits),
+    algorithm: totp.algorithm.toUpperCase(),
+  });
+  if (totp.issuer) params.set("issuer", totp.issuer);
+  const label = [totp.issuer, totp.account].filter(Boolean).join(":") || "totp";
+  return `otpauth://totp/${encodeURIComponent(label)}?${params.toString()}`;
 }
 
 function toDraft(detail: EntryDetail): Draft {
@@ -96,6 +129,7 @@ function toDraft(detail: EntryDetail): Draft {
     engine: detail.engine ?? "",
     database: detail.database ?? "",
     custom_fields: detail.custom_fields,
+    totp: totpToInput(detail.totp),
   };
 }
 
@@ -121,6 +155,7 @@ function toInput(draft: Draft): EntryInput {
     engine: draft.engine,
     database: draft.database,
     custom_fields: draft.custom_fields.filter((field) => field.key.trim() !== ""),
+    totp: draft.totp.trim() === "" ? null : draft.totp.trim(),
   };
 }
 
@@ -129,6 +164,19 @@ type EntryGroup = {
   title: string;
   entries: EntryView[];
 };
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
+function formatTime(ms: number): string {
+  if (!ms) return "—";
+  const date = new Date(ms);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 /** 纯渲染层聚合：先由后端完成搜索/分类/标签/收藏过滤，再按标题分组 */
 function groupEntries(entries: EntryView[]): EntryGroup[] {
@@ -165,6 +213,9 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
+  const [history, setHistory] = useState<HistoryItem[] | null>(null);
+  const [duplicates, setDuplicates] = useState<DuplicateGroup[] | null>(null);
 
   const revealTimers = useRef<Record<string, number>>({});
   const undoTimer = useRef<number | null>(null);
@@ -283,6 +334,92 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     try {
       const detail = await getEntry(id);
       setEditing(toDraft(detail));
+      setHistory(null);
+      setAttachments(await listAttachments(id));
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const startNewEntry = () => {
+    setEditing(emptyDraft());
+    setAttachments([]);
+    setHistory(null);
+    setError("");
+  };
+
+  const reloadAttachments = async (entryId: string) => {
+    try {
+      setAttachments(await listAttachments(entryId));
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleAddAttachment = async (kind: AttachmentKind) => {
+    if (!editing?.id) return;
+    const picked = await open({
+      title: kind === "private_key" ? "选择私钥文件" : "选择附件",
+      multiple: false,
+      directory: false,
+    });
+    if (typeof picked !== "string") return;
+    setBusy(true);
+    try {
+      await addAttachment({ entryId: editing.id, source: picked, kind });
+      await reloadAttachments(editing.id);
+      await refresh();
+      onChanged();
+      flash(kind === "private_key" ? "私钥已加密存入库中" : "附件已加密存入库中");
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportAttachment = async (item: AttachmentMeta) => {
+    const dest = await save({ title: "导出附件", defaultPath: item.name });
+    if (typeof dest !== "string") return;
+    setBusy(true);
+    try {
+      const bytes = await exportAttachment(item.id, dest);
+      flash(`已导出 ${item.name}（${formatBytes(bytes)}）`);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAttachment = async (item: AttachmentMeta) => {
+    setBusy(true);
+    try {
+      await deleteAttachment(item.id);
+      if (editing?.id) await reloadAttachments(editing.id);
+      await refresh();
+      onChanged();
+      flash(`已删除附件 ${item.name}`);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenHistory = async () => {
+    if (!editing?.id) return;
+    try {
+      setHistory(await entryPasswordHistory(editing.id));
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleCheckDuplicates = async () => {
+    try {
+      setDuplicates(await duplicatePasswords());
       setError("");
     } catch (err) {
       setError(String(err));
@@ -368,7 +505,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
           条目
           <span className="count">{entries.length}</span>
         </h2>
-        <button type="button" className="btn btn--primary" onClick={() => setEditing(emptyDraft())}>
+        <button type="button" className="btn btn--primary" onClick={startNewEntry}>
           <PlusIcon size={14} />
           新建条目
         </button>
@@ -416,6 +553,9 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
           />
           只看收藏
         </label>
+        <button type="button" className="btn btn--ghost btn--tiny" onClick={handleCheckDuplicates}>
+          重复密码检测
+        </button>
       </div>
 
       <p className="entries__summary">{summary}</p>
@@ -549,12 +689,22 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
                             </button>
                           </div>
 
-                          {(entry.host || entry.notes_preview) && (
+                          {(entry.host || entry.notes_preview || entry.attachment_count > 0) && (
                             <div className="account__meta">
                               {entry.host && <span>{entry.host}</span>}
+                              {entry.attachment_count > 0 && (
+                                <span className="chip">{entry.attachment_count} 个附件</span>
+                              )}
                               {entry.notes_preview && (
                                 <span className="entry__notes">{entry.notes_preview}</span>
                               )}
+                            </div>
+                          )}
+
+                          {entry.has_totp && (
+                            <div className="account__totp">
+                              <span className="account__totp-label">TOTP</span>
+                              <TotpBadge entryId={entry.id} onFlash={flash} />
                             </div>
                           )}
                         </div>
@@ -694,6 +844,19 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
                 </div>
               </div>
             </div>
+
+            <label className="field">
+              <span>TOTP 密钥（可选）</span>
+              <input
+                value={editing.totp}
+                onChange={(event) => updateDraft({ totp: event.currentTarget.value })}
+                placeholder="otpauth://totp/... 或纯 Base32 密钥"
+                spellCheck={false}
+              />
+              <span className="field__hint">
+                支持粘贴 otpauth 链接或 Base32 密钥；保存后条目列表会显示 6 位动态码与剩余秒数。
+              </span>
+            </label>
 
             {editing.category === "website" && (
               <label className="field">
@@ -880,6 +1043,99 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
               ))}
             </div>
 
+            <div className="attachments">
+              <div className="custom-fields__head">
+                <span>附件与私钥（单文件 ≤ 10 MiB，加密存库）</span>
+                {editing.id && (
+                  <div className="attachments__actions">
+                    <button
+                      type="button"
+                      className="btn btn--tiny btn--ghost"
+                      onClick={() => handleAddAttachment("file")}
+                      disabled={busy}
+                    >
+                      添加附件
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--tiny btn--ghost"
+                      onClick={() => handleAddAttachment("private_key")}
+                      disabled={busy}
+                    >
+                      添加私钥
+                    </button>
+                  </div>
+                )}
+              </div>
+              {!editing.id && <p className="muted">新条目保存后才能添加附件。</p>}
+              {editing.id && attachments.length === 0 && <p className="muted">暂无附件</p>}
+              {attachments.length > 0 && (
+                <ul className="attachments__list">
+                  {attachments.map((item) => (
+                    <li key={item.id} className="attachments__item">
+                      <span className="attachments__name" title={item.name}>
+                        {item.name}
+                      </span>
+                      <span className="chip">{item.kind === "private_key" ? "私钥" : "文件"}</span>
+                      <span className="muted">{formatBytes(item.size)}</span>
+                      <button
+                        type="button"
+                        className="btn btn--tiny btn--quiet"
+                        onClick={() => handleExportAttachment(item)}
+                        disabled={busy}
+                      >
+                        导出
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--tiny btn--quiet"
+                        onClick={() => handleDeleteAttachment(item)}
+                        disabled={busy}
+                      >
+                        删除
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {editing.id && (
+              <div className="history">
+                <div className="custom-fields__head">
+                  <span>密码历史（保留最近 5 条旧密码）</span>
+                  <button
+                    type="button"
+                    className="btn btn--tiny btn--ghost"
+                    onClick={handleOpenHistory}
+                    disabled={busy}
+                  >
+                    查看历史
+                  </button>
+                </div>
+                {history && history.length === 0 && <p className="muted">还没有历史密码</p>}
+                {history && history.length > 0 && (
+                  <ul className="history__list">
+                    {history.map((item, index) => (
+                      <li key={`${item.changed_at}-${index}`} className="history__item">
+                        <code>{item.password}</code>
+                        <span className="muted">{formatTime(item.changed_at)}</span>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="复制历史密码"
+                          title="复制历史密码"
+                          onClick={() => handleCopyText(item.password, "历史密码")}
+                        >
+                          <CopyIcon size={12} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
             <label className="check check--inline">
               <input
                 type="checkbox"
@@ -903,6 +1159,51 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {duplicates && (
+        <div className="modal" role="dialog" aria-modal="true" aria-labelledby="dup-title">
+          <div className="card modal__card">
+            <div className="modal__head">
+              <h2 id="dup-title">重复密码检测</h2>
+            </div>
+            <p className="muted">只显示条目名与分组，不显示任何密码内容。</p>
+            {duplicates.length === 0 ? (
+              <p className="banner-ok">没有发现重复使用的主密码</p>
+            ) : (
+              <ul className="dup-list">
+                {duplicates.map((group, index) => (
+                  <li key={index} className="dup-group">
+                    <div className="dup-group__head">
+                      第 {index + 1} 组 · {group.entries.length} 条
+                    </div>
+                    <ul className="dup-group__items">
+                      {group.entries.map((item) => (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            className="dup-group__entry"
+                            onClick={() => {
+                              setDuplicates(null);
+                              void handleEdit(item.id);
+                            }}
+                          >
+                            <span>{item.title}</span>
+                            <span className="chip">{CATEGORY_LABELS[item.category]}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="form-actions">
+              <button type="button" className="btn btn--quiet" onClick={() => setDuplicates(null)}>
+                关闭
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>
