@@ -51,6 +51,16 @@ export function getPoolSize(options: CharOptions): number {
   return getPools(options).reduce((sum, pool) => sum + pool.length, 0);
 }
 
+/** 估算一段已有文本（如主密码）的字符池大小，用于强度提示 */
+export function poolSizeForText(text: string): number {
+  let size = 0;
+  if (/[a-z]/.test(text)) size += LOWERCASE.length;
+  if (/[A-Z]/.test(text)) size += UPPERCASE.length;
+  if (/[0-9]/.test(text)) size += NUMBERS.length;
+  if (/[^a-zA-Z0-9]/.test(text)) size += SYMBOLS.length;
+  return size;
+}
+
 export function generatePassword(length: number, options: CharOptions): string {
   const pools = getPools(options);
   if (pools.length === 0) return "";

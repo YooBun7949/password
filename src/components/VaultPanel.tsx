@@ -1,0 +1,380 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { estimateStrength, poolSizeForText, type Strength } from "../lib/password";
+import {
+  LOCK_REASON_TEXT,
+  createVault,
+  lockVault,
+  onLocked,
+  onTick,
+  touchActivity,
+  unlockVault,
+  vaultStatus,
+  type VaultStatus,
+} from "../lib/vault";
+
+const AUTO_LOCK_OPTIONS = [
+  { value: 60, label: "1 分钟" },
+  { value: 300, label: "5 分钟（默认）" },
+  { value: 600, label: "10 分钟" },
+  { value: 1800, label: "30 分钟" },
+  { value: 0, label: "永不自动锁定" },
+];
+
+const VAULT_FILTER = [{ name: "密码库文件", extensions: ["vault"] }];
+
+function formatRemaining(secs: number | null): string {
+  if (secs === null) return "不会自动锁定";
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function StrengthBar({ strength }: { strength: Strength | null }) {
+  const level = strength?.level ?? 0;
+  return (
+    <div className="strength">
+      <div className="strength__bar" role="img" aria-label={`密码强度：${strength?.label ?? "无"}`}>
+        {[1, 2, 3, 4].map((segment) => (
+          <span
+            key={segment}
+            className={
+              segment <= level
+                ? `strength__seg strength__seg--level-${level}`
+                : "strength__seg strength__seg--empty"
+            }
+          />
+        ))}
+      </div>
+      <span className="strength__text">
+        强度：{strength?.label ?? "无"}
+        {strength && strength.entropy > 0 && `（约 ${Math.round(strength.entropy)} bit）`}
+      </span>
+    </div>
+  );
+}
+
+function VaultPanel() {
+  const [status, setStatus] = useState<VaultStatus | null>(null);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const [creating, setCreating] = useState(false);
+  const [newPath, setNewPath] = useState("");
+  const [autoLockSecs, setAutoLockSecs] = useState(300);
+  const [masterStrength, setMasterStrength] = useState<Strength | null>(null);
+
+  const [unlockPath, setUnlockPath] = useState("");
+
+  const createPasswordRef = useRef<HTMLInputElement>(null);
+  const createConfirmRef = useRef<HTMLInputElement>(null);
+  const unlockPasswordRef = useRef<HTMLInputElement>(null);
+
+  const refresh = async () => {
+    try {
+      const next = await vaultStatus();
+      setStatus(next);
+      setRemaining(next.remaining_secs);
+      if (next.path) setUnlockPath(next.path);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+
+    const unlistenLocked = onLocked((payload) => {
+      setNotice(LOCK_REASON_TEXT[payload.reason] ?? "库已锁定");
+      setError("");
+      void refresh();
+    });
+    const unlistenTick = onTick((payload) => setRemaining(payload.remaining_secs));
+
+    return () => {
+      void unlistenLocked.then((fn) => fn());
+      void unlistenTick.then((fn) => fn());
+    };
+  }, []);
+
+  // 用户活动上报（节流 1s），闲置判定在 Rust 侧完成
+  useEffect(() => {
+    if (status?.state !== "unlocked") return;
+    let last = 0;
+    const ping = () => {
+      const now = Date.now();
+      if (now - last < 1000) return;
+      last = now;
+      void touchActivity();
+    };
+    const events = ["pointerdown", "keydown", "wheel", "input"] as const;
+    events.forEach((name) => window.addEventListener(name, ping, { passive: true }));
+    return () => events.forEach((name) => window.removeEventListener(name, ping));
+  }, [status?.state]);
+
+  const chooseNewPath = async () => {
+    setError("");
+    const picked = await save({
+      title: "选择密码库保存位置",
+      defaultPath: "密码库.vault",
+      filters: VAULT_FILTER,
+    });
+    if (typeof picked === "string") setNewPath(picked);
+  };
+
+  const chooseExisting = async () => {
+    setError("");
+    const picked = await open({
+      title: "打开密码库",
+      multiple: false,
+      directory: false,
+      filters: VAULT_FILTER,
+    });
+    if (typeof picked === "string") {
+      setUnlockPath(picked);
+      setCreating(false);
+    }
+  };
+
+  const handleCreate = async (event: FormEvent) => {
+    event.preventDefault();
+    const password = createPasswordRef.current?.value ?? "";
+    const confirm = createConfirmRef.current?.value ?? "";
+    setError("");
+    setNotice("");
+
+    if (!newPath) return setError("请先选择保存位置");
+    if (password.length < 8) return setError("主密码至少 8 位字符");
+    if (password !== confirm) return setError("两次输入的主密码不一致");
+
+    setBusy(true);
+    try {
+      const next = await createVault({ path: newPath, password, autoLockSecs });
+      setStatus(next);
+      setRemaining(next.remaining_secs);
+      setCreating(false);
+      setNewPath("");
+      setMasterStrength(null);
+      setUnlockPath(next.path ?? "");
+      if (createPasswordRef.current) createPasswordRef.current.value = "";
+      if (createConfirmRef.current) createConfirmRef.current.value = "";
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnlock = async (event: FormEvent) => {
+    event.preventDefault();
+    const password = unlockPasswordRef.current?.value ?? "";
+    setError("");
+    setNotice("");
+    if (!unlockPath) return setError("请先选择要打开的库文件");
+
+    setBusy(true);
+    try {
+      const next = await unlockVault({ path: unlockPath, password });
+      setStatus(next);
+      setRemaining(next.remaining_secs);
+      setMasterStrength(null);
+      if (unlockPasswordRef.current) unlockPasswordRef.current.value = "";
+    } catch (err) {
+      setError(String(err));
+      if (unlockPasswordRef.current) unlockPasswordRef.current.value = "";
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLock = async () => {
+    await lockVault("manual");
+    await refresh();
+  };
+
+  if (!status) {
+    return (
+      <section className="card vault">
+        <h2>密码库</h2>
+        <p className="muted">正在读取库状态…</p>
+      </section>
+    );
+  }
+
+  if (status.state === "unlocked") {
+    return (
+      <section className="card vault">
+        <div className="vault__head">
+          <h2>{status.name ?? "密码库"}</h2>
+          <span className="badge badge--on">已解锁</span>
+        </div>
+        <dl className="vault__meta">
+          <div>
+            <dt>文件</dt>
+            <dd>
+              <code>{status.path}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>条目</dt>
+            <dd>{status.entry_count ?? 0} 条（本轮尚未提供条目管理）</dd>
+          </div>
+          <div>
+            <dt>KDF</dt>
+            <dd>
+              {status.kdf
+                ? `Argon2id · ${Math.round(status.kdf.m_cost_kib / 1024)} MiB · t=${status.kdf.t_cost} · p=${status.kdf.p_cost}`
+                : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt>自动锁定</dt>
+            <dd className={remaining !== null && remaining <= 30 ? "warn" : undefined}>
+              {status.auto_lock_secs === 0
+                ? "不会自动锁定"
+                : `还有 ${formatRemaining(remaining)}`}
+            </dd>
+          </div>
+        </dl>
+        <div className="vault__actions">
+          <button type="button" className="primary" onClick={handleLock}>
+            立即锁定
+          </button>
+        </div>
+        {error && (
+          <p className="alert" role="alert">
+            {error}
+          </p>
+        )}
+      </section>
+    );
+  }
+
+  return (
+    <section className="card vault">
+      <div className="vault__head">
+        <h2>密码库</h2>
+        <span className="badge">已锁定</span>
+      </div>
+
+      {notice && <p className="notice">{notice}</p>}
+
+      {creating ? (
+        <form className="form" onSubmit={handleCreate}>
+          <label className="field">
+            <span>保存位置</span>
+            <div className="field__row">
+              <input
+                type="text"
+                value={newPath}
+                onChange={(event) => setNewPath(event.currentTarget.value)}
+                placeholder="也可以直接粘贴或输入完整路径"
+                spellCheck={false}
+              />
+              <button type="button" onClick={chooseNewPath}>
+                选择…
+              </button>
+            </div>
+          </label>
+
+          <label className="field">
+            <span>主密码</span>
+            <input
+              type="password"
+              ref={createPasswordRef}
+              autoComplete="new-password"
+              placeholder="至少 8 位"
+              onInput={(event) => {
+                const value = event.currentTarget.value;
+                setMasterStrength(
+                  value ? estimateStrength(value, poolSizeForText(value)) : null,
+                );
+              }}
+            />
+          </label>
+          <StrengthBar strength={masterStrength} />
+
+          <label className="field">
+            <span>再次输入主密码</span>
+            <input type="password" ref={createConfirmRef} autoComplete="new-password" />
+          </label>
+
+          <label className="field">
+            <span>自动锁定</span>
+            <select
+              value={autoLockSecs}
+              onChange={(event) => setAutoLockSecs(Number(event.currentTarget.value))}
+            >
+              {AUTO_LOCK_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <p className="muted">
+            主密码只用于本地派生密钥，忘记后无法找回；建库时会按本机性能校准 KDF 参数（约 0.5 秒）。
+          </p>
+
+          <div className="vault__actions">
+            <button type="submit" className="primary" disabled={busy}>
+              {busy ? "正在创建…" : "创建并解锁"}
+            </button>
+            <button type="button" onClick={() => setCreating(false)} disabled={busy}>
+              取消
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form className="form" onSubmit={handleUnlock}>
+          <label className="field">
+            <span>库文件</span>
+            <div className="field__row">
+              <input
+                type="text"
+                value={unlockPath}
+                onChange={(event) => setUnlockPath(event.currentTarget.value)}
+                placeholder="也可以直接粘贴或输入完整路径"
+                spellCheck={false}
+              />
+              <button type="button" onClick={chooseExisting}>
+                浏览…
+              </button>
+            </div>
+          </label>
+
+          <label className="field">
+            <span>主密码</span>
+            <input
+              type="password"
+              ref={unlockPasswordRef}
+              autoComplete="current-password"
+              placeholder="输入主密码解锁"
+              disabled={!unlockPath}
+            />
+          </label>
+
+          <div className="vault__actions">
+            <button type="submit" className="primary" disabled={busy || !unlockPath}>
+              {busy ? "正在解锁…" : "解锁"}
+            </button>
+            <button type="button" onClick={() => setCreating(true)} disabled={busy}>
+              新建库…
+            </button>
+          </div>
+        </form>
+      )}
+
+      {error && (
+        <p className="alert" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export default VaultPanel;

@@ -90,7 +90,7 @@ function PasswordGenerator() {
   };
 
   return (
-    <section className="generator" aria-labelledby="generator-title">
+    <section className="card generator" aria-labelledby="generator-title">
       <h2 id="generator-title">密码生成器</h2>
 
       <div className="output">
