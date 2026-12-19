@@ -21,6 +21,7 @@ target
 *.bak
 
 # Editor directories and files
+.trae/
 .vscode/*
 !.vscode/extensions.json
 .idea
