@@ -1401,6 +1401,45 @@ textarea::placeholder {
   scrollbar-color: var(--border-strong) transparent;
 }
 
+/* 虚拟列表：行绝对定位，仅渲染视口附近的行 */
+.entry-groups--virtual {
+  display: block;
+  position: relative;
+}
+
+.vgroups {
+  position: relative;
+  width: 100%;
+}
+
+.vrow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+}
+
+.vrow .accounts {
+  border-top: none;
+  padding-bottom: 0;
+}
+
+.vrow .account {
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.vrow--group {
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+}
+
+.vrow--group .group__head {
+  width: 100%;
+}
+
 /* ---------- 撤销删除 ---------- */
 
 .undo-bar {

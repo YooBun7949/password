@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import TotpBadge from "./TotpBadge";
 import {
@@ -198,10 +198,269 @@ function unique<T>(items: T[]): T[] {
   return Array.from(new Set(items));
 }
 
+/** 虚拟列表阈值：超过后只渲染视口附近的行 */
+const VIRTUAL_THRESHOLD = 120;
+// 行高按实际布局实测校准：分组头 46px；无 TOTP 的条目 106px；带 TOTP 的条目 126px
+const GROUP_ROW_HEIGHT = 46;
+const ENTRY_ROW_HEIGHT = 106;
+const ENTRY_ROW_HEIGHT_TOTP = 126;
+const VIRTUAL_OVERSCAN = 4;
+
+type FlatRow =
+  | {
+      kind: "group";
+      key: string;
+      title: string;
+      count: number;
+      multiple: boolean;
+      collapsed: boolean;
+      tags: string[];
+      categories: Category[];
+    }
+  | { kind: "entry"; key: string; entry: EntryView };
+
+function buildRows(groups: EntryGroup[], collapsed: Record<string, boolean>): FlatRow[] {
+  const rows: FlatRow[] = [];
+  for (const group of groups) {
+    const multiple = group.entries.length > 1;
+    const isCollapsed = multiple && collapsed[group.key] === true;
+    rows.push({
+      kind: "group",
+      key: `g:${group.key}`,
+      title: group.title,
+      count: group.entries.length,
+      multiple,
+      collapsed: isCollapsed,
+      tags: unique(group.entries.flatMap((entry) => entry.tags)),
+      categories: unique(group.entries.map((entry) => entry.category)),
+    });
+    if (isCollapsed) continue;
+    for (const entry of group.entries) {
+      rows.push({ kind: "entry", key: `e:${entry.id}`, entry });
+    }
+  }
+  return rows;
+}
+
+function rowHeight(row: FlatRow): number {
+  if (row.kind === "group") return GROUP_ROW_HEIGHT;
+  return row.entry.has_totp ? ENTRY_ROW_HEIGHT_TOTP : ENTRY_ROW_HEIGHT;
+}
+
+type GroupHeadProps = {
+  title: string;
+  count: number;
+  multiple: boolean;
+  collapsed: boolean;
+  tags: string[];
+  categories: Category[];
+  onToggle: (key: string, collapsed: boolean) => void;
+  groupKey: string;
+};
+
+function GroupHead({
+  title,
+  count,
+  multiple,
+  collapsed,
+  tags,
+  categories,
+  onToggle,
+  groupKey,
+}: GroupHeadProps) {
+  return (
+    <div className="group__head">
+      {multiple ? (
+        <button
+          type="button"
+          className="group__toggle"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "展开账号" : "收起账号"}
+          onClick={() => onToggle(groupKey, !collapsed)}
+        >
+          <ChevronIcon size={15} />
+        </button>
+      ) : (
+        <span className="group__spacer" aria-hidden="true" />
+      )}
+      <h3 className="group__title">{title}</h3>
+      <div className="group__chips">
+        {categories.map((item) => (
+          <span key={item} className="chip">
+            {CATEGORY_LABELS[item]}
+          </span>
+        ))}
+        {tags.map((item) => (
+          <span key={item} className="chip chip--tag">
+            {item}
+          </span>
+        ))}
+      </div>
+      <span className="group__fill" aria-hidden="true" />
+      {multiple && <span className="count">{count} 个账号</span>}
+    </div>
+  );
+}
+
+type EntryRowProps = {
+  entry: EntryView;
+  revealedPassword?: string;
+  confirming: boolean;
+  busy: boolean;
+  onToggleFavorite: (entry: EntryView) => void;
+  onCopyText: (text: string | null, label: string) => void;
+  onReveal: (id: string, isOpen: boolean) => void;
+  onCopyPassword: (id: string) => void;
+  onEdit: (id: string) => void;
+  onAskDelete: (id: string) => void;
+  onCancelDelete: () => void;
+  onDelete: (id: string) => void;
+  onFlash: (text: string) => void;
+};
+
+/** 行级 memo：显示/复制某一个条目的密码时，其它行不参与重渲染 */
+const EntryRow = memo(function EntryRow({
+  entry,
+  revealedPassword,
+  confirming,
+  busy,
+  onToggleFavorite,
+  onCopyText,
+  onReveal,
+  onCopyPassword,
+  onEdit,
+  onAskDelete,
+  onCancelDelete,
+  onDelete,
+  onFlash,
+}: EntryRowProps) {
+  const isRevealed = revealedPassword !== undefined;
+  return (
+    <li className="account">
+      <button
+        type="button"
+        className={entry.favorite ? "star-btn star-btn--on" : "star-btn"}
+        aria-label={entry.favorite ? "取消收藏" : "设为收藏"}
+        aria-pressed={entry.favorite}
+        onClick={() => onToggleFavorite(entry)}
+      >
+        <StarIcon size={15} filled={entry.favorite} />
+      </button>
+
+      <div className="account__main">
+        <div className="account__line">
+          <span className={entry.username ? "account__user" : "account__user account__user--empty"}>
+            {entry.username || "未填写账号"}
+          </span>
+          {entry.username && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="复制账号"
+              title="复制账号"
+              onClick={() => onCopyText(entry.username, "账号")}
+            >
+              <CopyIcon size={12} />
+            </button>
+          )}
+          {entry.url && (
+            <span className="account__url" title={entry.url}>
+              {entry.url}
+            </span>
+          )}
+          {entry.url && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="复制网址"
+              title="复制网址"
+              onClick={() => onCopyText(entry.url, "网址")}
+            >
+              <CopyIcon size={12} />
+            </button>
+          )}
+        </div>
+
+        <div className="account__secret">
+          <code className={isRevealed ? "is-open" : undefined}>
+            {revealedPassword ?? "••••••••"}
+          </code>
+          <button
+            type="button"
+            className="btn btn--tiny btn--quiet"
+            onClick={() => onReveal(entry.id, isRevealed)}
+          >
+            {isRevealed ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+            {isRevealed ? "隐藏" : "显示"}
+          </button>
+          <button
+            type="button"
+            className="btn btn--tiny btn--quiet"
+            onClick={() => onCopyPassword(entry.id)}
+          >
+            <CopyIcon size={13} />
+            复制
+          </button>
+        </div>
+
+        {(entry.host || entry.notes_preview || entry.attachment_count > 0) && (
+          <div className="account__meta">
+            {entry.host && <span>{entry.host}</span>}
+            {entry.attachment_count > 0 && (
+              <span className="chip">{entry.attachment_count} 个附件</span>
+            )}
+            {entry.notes_preview && <span className="entry__notes">{entry.notes_preview}</span>}
+          </div>
+        )}
+
+        {entry.has_totp && (
+          <div className="account__totp">
+            <span className="account__totp-label">TOTP</span>
+            <TotpBadge entryId={entry.id} onFlash={onFlash} />
+          </div>
+        )}
+      </div>
+
+      <div className="account__actions">
+        <button type="button" className="btn btn--tiny btn--ghost" onClick={() => onEdit(entry.id)}>
+          <PencilIcon size={13} />
+          编辑
+        </button>
+        {confirming ? (
+          <>
+            <button
+              type="button"
+              className="btn btn--tiny btn--danger"
+              disabled={busy}
+              onClick={() => onDelete(entry.id)}
+            >
+              确认删除
+            </button>
+            <button type="button" className="btn btn--tiny btn--quiet" onClick={onCancelDelete}>
+              取消
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn btn--tiny btn--quiet"
+            onClick={() => onAskDelete(entry.id)}
+          >
+            <TrashIcon size={13} />
+            删除
+          </button>
+        )}
+      </div>
+    </li>
+  );
+});
+
 function EntryManager({ onChanged }: { onChanged: () => void }) {
   const [entries, setEntries] = useState<EntryView[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [query, setQuery] = useState("");
+  /** 输入防抖后的查询词：避免每敲一个字符就 invoke 一次后端搜索 */
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [category, setCategory] = useState<string>("all");
   const [tag, setTag] = useState<string>("all");
   const [favoriteOnly, setFavoriteOnly] = useState(false);
@@ -216,9 +475,18 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
   const [history, setHistory] = useState<HistoryItem[] | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateGroup[] | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(480);
 
   const revealTimers = useRef<Record<string, number>>({});
   const undoTimer = useRef<number | null>(null);
+  const groupsRef = useRef<HTMLDivElement | null>(null);
+  const tagsLoaded = useRef(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 150);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const clearRevealTimer = useCallback((id: string) => {
     const timer = revealTimers.current[id];
@@ -242,23 +510,35 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     };
   }, [clearRevealTimer, clearUndoTimer]);
 
-  const refresh = useCallback(async () => {
-    try {
-      const [list, tagList] = await Promise.all([
-        searchEntries({ query, category, tag, favoriteOnly }),
-        allTags(),
-      ]);
-      setEntries(list);
-      setTags(tagList);
-      Object.keys(revealTimers.current).forEach((id) => clearRevealTimer(id));
-      setRevealed({});
-    } catch (err) {
-      setError(String(err));
-    }
-  }, [query, category, tag, favoriteOnly, clearRevealTimer]);
+  const refresh = useCallback(
+    async (withTags = false) => {
+      try {
+        const list = await searchEntries({
+          query: debouncedQuery,
+          category,
+          tag,
+          favoriteOnly,
+        });
+        setEntries(list);
+        // 标签集合只在增删改后刷新，搜索打字时不再重复拉取
+        if (withTags || !tagsLoaded.current) {
+          tagsLoaded.current = true;
+          setTags(await allTags());
+        }
+        Object.keys(revealTimers.current).forEach((id) => clearRevealTimer(id));
+        setRevealed({});
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    [debouncedQuery, category, tag, favoriteOnly, clearRevealTimer],
+  );
 
   useEffect(() => {
     void refresh();
+    // 过滤条件变化后回到列表顶部
+    if (groupsRef.current) groupsRef.current.scrollTop = 0;
+    setScrollTop(0);
   }, [refresh]);
 
   const groups = useMemo(() => groupEntries(entries), [entries]);
@@ -268,69 +548,134 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     return `${entries.length} 条结果 · ${groups.length} 个标题 · ${favorites} 条收藏`;
   }, [entries, groups]);
 
-  const flash = (text: string) => {
+  // ---------- 虚拟列表 ----------
+  const rows = useMemo(() => buildRows(groups, collapsed), [groups, collapsed]);
+  const virtual = rows.length > VIRTUAL_THRESHOLD;
+  const offsets = useMemo(() => {
+    const acc = new Array<number>(rows.length + 1);
+    acc[0] = 0;
+    for (let i = 0; i < rows.length; i += 1) acc[i + 1] = acc[i] + rowHeight(rows[i]);
+    return acc;
+  }, [rows]);
+  const totalHeight = offsets[rows.length] ?? 0;
+
+  const range = useMemo(() => {
+    if (!virtual) return { start: 0, end: rows.length };
+    let lo = 0;
+    let hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (offsets[mid + 1] <= scrollTop) lo = mid + 1;
+      else hi = mid;
+    }
+    const bottom = scrollTop + viewportHeight;
+    let end = lo;
+    while (end < rows.length && offsets[end] < bottom) end += 1;
+    return {
+      start: Math.max(0, lo - VIRTUAL_OVERSCAN),
+      end: Math.min(rows.length, end + VIRTUAL_OVERSCAN),
+    };
+  }, [virtual, rows.length, offsets, scrollTop, viewportHeight]);
+
+  const visibleRows = useMemo(
+    () => (virtual ? rows.slice(range.start, range.end) : rows),
+    [virtual, rows, range],
+  );
+
+  useEffect(() => {
+    const el = groupsRef.current;
+    if (!el) return;
+    const sync = () => setViewportHeight(el.clientHeight || 480);
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [virtual]);
+
+  const handleScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    setScrollTop(event.currentTarget.scrollTop);
+  }, []);
+
+  const handleToggleGroup = useCallback((key: string, nextCollapsed: boolean) => {
+    setCollapsed((prev) => ({ ...prev, [key]: nextCollapsed }));
+  }, []);
+
+  const flash = useCallback((text: string) => {
     setMessage(text);
     window.setTimeout(() => setMessage(""), 2000);
-  };
+  }, []);
 
-  const handleReveal = async (id: string) => {
-    if (revealed[id] !== undefined) {
-      clearRevealTimer(id);
-      setRevealed((prev) => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      return;
-    }
-    try {
-      const password = await revealEntryPassword(id);
-      setRevealed((prev) => ({ ...prev, [id]: password }));
-      clearRevealTimer(id);
-      // 30 秒后自动重新隐藏，与剪贴板清空策略一致
-      revealTimers.current[id] = window.setTimeout(() => {
+  const handleReveal = useCallback(
+    async (id: string, isOpen: boolean) => {
+      if (isOpen) {
+        clearRevealTimer(id);
         setRevealed((prev) => {
           const next = { ...prev };
           delete next[id];
           return next;
         });
-        delete revealTimers.current[id];
-      }, REVEAL_HIDE_MS);
-    } catch (err) {
-      setError(String(err));
-    }
-  };
+        return;
+      }
+      try {
+        const password = await revealEntryPassword(id);
+        setRevealed((prev) => ({ ...prev, [id]: password }));
+        clearRevealTimer(id);
+        // 30 秒后自动重新隐藏，与剪贴板清空策略一致
+        revealTimers.current[id] = window.setTimeout(() => {
+          setRevealed((prev) => {
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+          delete revealTimers.current[id];
+        }, REVEAL_HIDE_MS);
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    [clearRevealTimer],
+  );
 
-  const handleCopy = async (id: string) => {
-    try {
-      await copyEntryPassword(id);
-      flash("密码已复制，30 秒后自动清空");
-    } catch (err) {
-      setError(String(err));
-    }
-  };
+  const handleCopy = useCallback(
+    async (id: string) => {
+      try {
+        await copyEntryPassword(id);
+        flash("密码已复制，30 秒后自动清空");
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    [flash],
+  );
 
-  const handleCopyText = async (text: string | null, label: string) => {
-    if (!text) return;
-    try {
-      await copySecret(text);
-      flash(`${label}已复制，30 秒后自动清空`);
-    } catch (err) {
-      setError(String(err));
-    }
-  };
+  const handleCopyText = useCallback(
+    async (text: string | null, label: string) => {
+      if (!text) return;
+      try {
+        await copySecret(text);
+        flash(`${label}已复制，30 秒后自动清空`);
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    [flash],
+  );
 
-  const handleToggleFavorite = async (entry: EntryView) => {
-    try {
-      await setFavorite(entry.id, !entry.favorite);
-      await refresh();
-      onChanged();
-    } catch (err) {
-      setError(String(err));
-    }
-  };
+  const handleToggleFavorite = useCallback(
+    async (entry: EntryView) => {
+      try {
+        await setFavorite(entry.id, !entry.favorite);
+        await refresh(true);
+        onChanged();
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    [refresh, onChanged],
+  );
 
-  const handleEdit = async (id: string) => {
+  const handleEdit = useCallback(async (id: string) => {
     try {
       const detail = await getEntry(id);
       setEditing(toDraft(detail));
@@ -340,7 +685,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     } catch (err) {
       setError(String(err));
     }
-  };
+  }, []);
 
   const startNewEntry = () => {
     setEditing(emptyDraft());
@@ -369,7 +714,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     try {
       await addAttachment({ entryId: editing.id, source: picked, kind });
       await reloadAttachments(editing.id);
-      await refresh();
+      await refresh(true);
       onChanged();
       flash(kind === "private_key" ? "私钥已加密存入库中" : "附件已加密存入库中");
     } catch (err) {
@@ -398,7 +743,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     try {
       await deleteAttachment(item.id);
       if (editing?.id) await reloadAttachments(editing.id);
-      await refresh();
+      await refresh(true);
       onChanged();
       flash(`已删除附件 ${item.name}`);
     } catch (err) {
@@ -438,7 +783,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
       await saveEntry(toInput(editing));
       setEditing(null);
       setError("");
-      await refresh();
+      await refresh(true);
       onChanged();
       flash("已保存并重新加密写入");
     } catch (err) {
@@ -448,24 +793,29 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    setBusy(true);
-    try {
-      // 删除前先取完整明细，撤销时按原 id 原样写回
-      const detail = await getEntry(id);
-      await deleteEntry(id);
-      setConfirmDelete(null);
-      setUndo(detail);
-      clearUndoTimer();
-      undoTimer.current = window.setTimeout(() => setUndo(null), UNDO_WINDOW_MS);
-      await refresh();
-      onChanged();
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleDelete = useCallback(
+    async (id: string) => {
+      setBusy(true);
+      try {
+        // 删除前先取完整明细，撤销时按原 id 原样写回
+        const detail = await getEntry(id);
+        await deleteEntry(id);
+        setConfirmDelete(null);
+        setUndo(detail);
+        clearUndoTimer();
+        undoTimer.current = window.setTimeout(() => setUndo(null), UNDO_WINDOW_MS);
+        await refresh(true);
+        onChanged();
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [refresh, onChanged, clearUndoTimer],
+  );
+
+  const handleCancelDelete = useCallback(() => setConfirmDelete(null), []);
 
   const handleUndoDelete = async () => {
     if (!undo) return;
@@ -474,7 +824,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
       await saveEntry(toInput(toDraft(undo)));
       setUndo(null);
       clearUndoTimer();
-      await refresh();
+      await refresh(true);
       onChanged();
       flash("已恢复删除的条目");
     } catch (err) {
@@ -567,9 +917,14 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
         </p>
       )}
 
-      <div className="entry-groups">
+      <div
+        className={virtual ? "entry-groups entry-groups--virtual" : "entry-groups"}
+        ref={groupsRef}
+        onScroll={virtual ? handleScroll : undefined}
+      >
         {groups.length === 0 && <div className="entry-empty">还没有匹配的条目</div>}
-        {groups.map((group) => {
+        {!virtual &&
+          groups.map((group) => {
           const multiple = group.entries.length > 1;
           const isCollapsed = multiple && collapsed[group.key] === true;
           const groupTags = unique(group.entries.flatMap((entry) => entry.tags));
@@ -674,7 +1029,7 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
                             <button
                               type="button"
                               className="btn btn--tiny btn--quiet"
-                              onClick={() => handleReveal(entry.id)}
+                              onClick={() => handleReveal(entry.id, isRevealed)}
                             >
                               {isRevealed ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
                               {isRevealed ? "隐藏" : "显示"}
@@ -755,6 +1110,55 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
             </section>
           );
         })}
+
+        {virtual && (
+          <div className="vgroups" style={{ height: totalHeight }}>
+            {visibleRows.map((row, index) => {
+              const top = offsets[range.start + index];
+              if (row.kind === "group") {
+                return (
+                  <div
+                    key={row.key}
+                    className="vrow vrow--group"
+                    style={{ top, height: GROUP_ROW_HEIGHT }}
+                  >
+                    <GroupHead
+                      title={row.title}
+                      count={row.count}
+                      multiple={row.multiple}
+                      collapsed={row.collapsed}
+                      tags={row.tags}
+                      categories={row.categories}
+                      groupKey={row.key.slice(2)}
+                      onToggle={handleToggleGroup}
+                    />
+                  </div>
+                );
+              }
+              return (
+                <div key={row.key} className="vrow" style={{ top, height: rowHeight(row) }}>
+                  <ul className="accounts">
+                    <EntryRow
+                      entry={row.entry}
+                      revealedPassword={revealed[row.entry.id]}
+                      confirming={confirmDelete === row.entry.id}
+                      busy={busy}
+                      onToggleFavorite={handleToggleFavorite}
+                      onCopyText={handleCopyText}
+                      onReveal={handleReveal}
+                      onCopyPassword={handleCopy}
+                      onEdit={handleEdit}
+                      onAskDelete={setConfirmDelete}
+                      onCancelDelete={handleCancelDelete}
+                      onDelete={handleDelete}
+                      onFlash={flash}
+                    />
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {undo && (

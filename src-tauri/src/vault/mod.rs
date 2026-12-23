@@ -231,4 +231,72 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// 生成 1000 条条目的性能夹具库（默认忽略，仅手动执行）：
+    /// cargo test --lib seed_perf_vault -- --ignored
+    #[test]
+    #[ignore]
+    fn seed_perf_vault() {
+        let path = std::env::temp_dir().join("perf-1000.vault");
+        let _ = std::fs::remove_file(&path);
+
+        let salt = crypto::random_array::<32>().expect("salt");
+        let vault_id = crypto::random_array::<16>().expect("vault id");
+        let password = b"Perf-Master-2026";
+        let key = kdf::derive_enc_key(password, &salt, &vault_id, &kdf::KdfParams::POLICY)
+            .expect("derive");
+
+        let mut doc = VaultDoc::new("性能夹具库".to_string(), &vault_id, 300);
+        let now = format::now_ms();
+        let sites = ["github.com", "mail.example.com", "bank.example.cn", "shop.example.net"];
+        for index in 0..1000u32 {
+            let site = sites[index as usize % sites.len()];
+            doc.entries.push(Entry {
+                id: format!("perf-{index:04}"),
+                category: match index % 4 {
+                    0 => Category::Website,
+                    1 => Category::Server,
+                    2 => Category::Database,
+                    _ => Category::Other,
+                },
+                title: format!("条目 {index:04} {site}"),
+                favorite: index % 17 == 0,
+                tags: vec![format!("分组{}", index % 10)],
+                notes: format!("性能测试用条目 {index}"),
+                password: format!("Perf-{index:04}-P@ssw0rd"),
+                custom_fields: Vec::new(),
+                url: Some(format!("https://{site}")),
+                username: Some(format!("user{index:04}")),
+                host: None,
+                port: None,
+                protocol: None,
+                auth_type: None,
+                private_key_ref: None,
+                engine: None,
+                database: None,
+                totp: None,
+                password_history: Vec::new(),
+                created_at: now,
+                updated_at: now,
+                password_updated_at: now,
+                last_used_at: 0,
+            });
+        }
+
+        let mut header = Header::new(
+            salt,
+            vault_id,
+            kdf::KdfParams::POLICY.m_cost_kib,
+            kdf::KdfParams::POLICY.t_cost,
+            kdf::KdfParams::POLICY.p_cost,
+        );
+        let (header_bytes, ciphertext) = seal(&doc, &key, &mut header);
+        store::write_atomic(&path, &header_bytes, &ciphertext).expect("write fixture");
+        eprintln!(
+            "[perf] 夹具已写入 {}（{} 条，{} 字节）",
+            path.display(),
+            doc.entries.len(),
+            std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+        );
+    }
 }

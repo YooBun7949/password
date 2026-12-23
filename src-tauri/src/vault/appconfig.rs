@@ -1,4 +1,4 @@
-//! 应用级设置（与具体库无关）：关闭窗口时是否最小化到托盘。
+//! 应用级设置（与具体库无关）：关闭窗口时是否最小化到托盘、隐藏是否立即锁定。
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -15,12 +15,16 @@ pub struct AppSettings {
     /// 关闭窗口时最小化到托盘（而不是退出应用）
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    /// 隐藏到托盘时立即锁定（关掉后沿用自动锁定）
+    #[serde(default = "default_true")]
+    pub lock_on_hide: bool,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             minimize_to_tray: true,
+            lock_on_hide: true,
         }
     }
 }
@@ -86,6 +90,23 @@ pub fn set_minimize_to_tray(app: &AppHandle, value: bool) -> AppSettings {
             return AppSettings::default();
         };
         guard.minimize_to_tray = value;
+        guard.clone()
+    };
+    persist(app, &next);
+    next
+}
+
+pub fn lock_on_hide(app: &AppHandle) -> bool {
+    snapshot(app).lock_on_hide
+}
+
+pub fn set_lock_on_hide(app: &AppHandle, value: bool) -> AppSettings {
+    let state = app.state::<SettingsState>();
+    let next = {
+        let Ok(mut guard) = state.0.lock() else {
+            return AppSettings::default();
+        };
+        guard.lock_on_hide = value;
         guard.clone()
     };
     persist(app, &next);

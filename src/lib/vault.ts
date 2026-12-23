@@ -37,6 +37,7 @@ export const LOCK_REASON_TEXT: Record<string, string> = {
   sleep: "系统唤醒后已自动锁定",
   exit: "窗口关闭，已锁定",
   close: "已关闭当前库",
+  tray_hide: "隐藏到托盘，已锁定",
 };
 
 export type Category = "website" | "server" | "database" | "other";
@@ -285,6 +286,7 @@ export type RecentVault = {
 
 export type AppSettings = {
   minimize_to_tray: boolean;
+  lock_on_hide: boolean;
 };
 
 export type ScanHit = {
@@ -368,6 +370,18 @@ export function appSettings(): Promise<AppSettings> {
 
 export function setMinimizeToTray(value: boolean): Promise<AppSettings> {
   return invoke<AppSettings>("set_minimize_to_tray", { value });
+}
+
+export function setLockOnHide(value: boolean): Promise<AppSettings> {
+  return invoke<AppSettings>("set_lock_on_hide", { value });
+}
+
+export function autostartEnabled(): Promise<boolean> {
+  return invoke<boolean>("autostart_enabled");
+}
+
+export function setAutostart(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_autostart", { enabled });
 }
 
 export function scanPresetRoots(): Promise<string[]> {

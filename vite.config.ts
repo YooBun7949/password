@@ -8,6 +8,15 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react()],
 
+  // 产物优化：WebView2 是常青 Chromium，直接按 esnext 输出，避免降级转译
+  build: {
+    target: "esnext",
+    minify: true,
+    cssMinify: true,
+    sourcemap: false,
+    assetsInlineLimit: 4096,
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

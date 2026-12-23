@@ -1108,6 +1108,31 @@ pub fn set_minimize_to_tray(
     crate::vault::appconfig::set_minimize_to_tray(&app, value)
 }
 
+#[tauri::command]
+pub fn set_lock_on_hide(app: AppHandle, value: bool) -> crate::vault::appconfig::AppSettings {
+    crate::vault::appconfig::set_lock_on_hide(&app, value)
+}
+
+/// 开机自启的真实状态（直接读注册表，避免「设置里关了但注册表还在」）
+#[tauri::command]
+pub fn autostart_enabled(app: AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    result.map_err(|err| format!("设置开机自启失败：{err}"))?;
+    manager.is_enabled().map_err(|err| err.to_string())
+}
+
 // ---------------------------------------------------------------- 本机库扫描
 
 #[tauri::command]

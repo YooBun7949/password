@@ -61,6 +61,23 @@ fn spawn_idle_watcher(app: tauri::AppHandle) {
     });
 }
 
+/// 安装时勾选了「开机自启」的话，NSIS 会写一个标记文件；首次启动读取后写入自启项并删除标记。
+fn apply_install_autostart(app: &tauri::AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let marker = dir.join("autostart-on-first-run");
+    if !marker.is_file() {
+        return;
+    }
+    match app.autolaunch().enable() {
+        Ok(()) => eprintln!("[autostart] 已按安装选项开启开机自启"),
+        Err(err) => eprintln!("[autostart] 按安装选项开启失败：{err}"),
+    }
+    let _ = std::fs::remove_file(&marker);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -70,6 +87,10 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .manage(VaultState::new())
         .manage(appconfig::SettingsState::default())
         .manage(scan::ScanControl::new())
@@ -103,6 +124,9 @@ pub fn run() {
             commands::close_vault,
             commands::app_settings,
             commands::set_minimize_to_tray,
+            commands::set_lock_on_hide,
+            commands::autostart_enabled,
+            commands::set_autostart,
             commands::scan_preset_roots,
             commands::start_vault_scan,
             commands::cancel_vault_scan,
@@ -122,6 +146,7 @@ pub fn run() {
                 );
             }
             tray::init(&handle)?;
+            apply_install_autostart(&handle);
             spawn_idle_watcher(handle);
             Ok(())
         })
@@ -129,10 +154,15 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle().clone();
                 if appconfig::minimize_to_tray(&app) {
-                    // 托盘常驻：只隐藏窗口，会话继续（自动锁定仍然生效）
+                    // 托盘常驻：隐藏窗口；默认同时锁定（可在设置里关闭「隐藏即锁」）
                     api.prevent_close();
                     let _ = window.hide();
-                    eprintln!("[tray] 窗口已隐藏到托盘（设置里可关闭该行为）");
+                    if appconfig::lock_on_hide(&app) {
+                        session::lock(&app, "tray_hide");
+                        eprintln!("[tray] 窗口已隐藏到托盘，并已锁定");
+                    } else {
+                        eprintln!("[tray] 窗口已隐藏到托盘（未锁定，自动锁定仍然生效）");
+                    }
                 } else {
                     session::lock(&app, "exit");
                 }

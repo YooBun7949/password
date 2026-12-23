@@ -1,7 +1,5 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
-import PasswordGenerator from "./components/PasswordGenerator";
+import { lazy, Suspense, useEffect, useState, type KeyboardEvent } from "react";
 import VaultPanel from "./components/VaultPanel";
-import VaultScanner from "./components/VaultScanner";
 import {
   GearIcon,
   KeyIcon,
@@ -11,9 +9,20 @@ import {
   ShieldIcon,
   SunIcon,
 } from "./components/icons";
-import { appSettings, setMinimizeToTray, type AppSettings } from "./lib/vault";
+import {
+  appSettings,
+  autostartEnabled,
+  setAutostart,
+  setLockOnHide,
+  setMinimizeToTray,
+  type AppSettings,
+} from "./lib/vault";
 import { applyTheme, loadThemeMode, saveThemeMode, watchSystemTheme, type ThemeMode } from "./lib/theme";
 import "./App.css";
+
+// 随机密码与本机扫描不是首屏路径：按需加载，减小初始包体与首屏解析时间
+const PasswordGenerator = lazy(() => import("./components/PasswordGenerator"));
+const VaultScanner = lazy(() => import("./components/VaultScanner"));
 
 type TabKey = "vault" | "generator" | "scan";
 
@@ -55,7 +64,11 @@ function App() {
   const [tab, setTab] = useState<TabKey>("vault");
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemeMode());
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<AppSettings>({ minimize_to_tray: true });
+  const [settings, setSettings] = useState<AppSettings>({
+    minimize_to_tray: true,
+    lock_on_hide: true,
+  });
+  const [autostart, setAutostartState] = useState(false);
   const [settingsError, setSettingsError] = useState("");
 
   useEffect(() => {
@@ -63,11 +76,13 @@ function App() {
     saveThemeMode(theme);
   }, [theme]);
 
-  // 应用级设置（托盘行为）在启动时读一次
+  // 应用级设置（托盘/自启）在启动时读一次真实状态
   useEffect(() => {
     void (async () => {
       try {
-        setSettings(await appSettings());
+        const [next, auto] = await Promise.all([appSettings(), autostartEnabled()]);
+        setSettings(next);
+        setAutostartState(auto);
       } catch (err) {
         setSettingsError(String(err));
       }
@@ -77,6 +92,24 @@ function App() {
   const toggleTray = async (value: boolean) => {
     try {
       setSettings(await setMinimizeToTray(value));
+      setSettingsError("");
+    } catch (err) {
+      setSettingsError(String(err));
+    }
+  };
+
+  const toggleLockOnHide = async (value: boolean) => {
+    try {
+      setSettings(await setLockOnHide(value));
+      setSettingsError("");
+    } catch (err) {
+      setSettingsError(String(err));
+    }
+  };
+
+  const toggleAutostart = async (value: boolean) => {
+    try {
+      setAutostartState(await setAutostart(value));
       setSettingsError("");
     } catch (err) {
       setSettingsError(String(err));
@@ -165,7 +198,9 @@ function App() {
           className="panel panel--narrow"
           hidden={tab !== "generator"}
         >
-          <PasswordGenerator />
+          <Suspense fallback={<div className="entry-empty">正在加载…</div>}>
+            <PasswordGenerator />
+          </Suspense>
         </section>
 
         <section
@@ -175,7 +210,9 @@ function App() {
           className="panel"
           hidden={tab !== "scan"}
         >
-          <VaultScanner />
+          <Suspense fallback={<div className="entry-empty">正在加载…</div>}>
+            <VaultScanner />
+          </Suspense>
         </section>
 
         {settingsOpen && (
@@ -195,6 +232,31 @@ function App() {
               </label>
               <p className="muted">
                 关闭该选项后，关闭窗口会先锁定并清零密钥再退出应用。修改后立即生效并写入本机配置。
+              </p>
+
+              <label className="check check--inline">
+                <input
+                  type="checkbox"
+                  checked={settings.lock_on_hide}
+                  disabled={!settings.minimize_to_tray}
+                  onChange={(event) => void toggleLockOnHide(event.currentTarget.checked)}
+                />
+                隐藏到托盘时立即锁定（推荐）
+              </label>
+              <p className="muted">
+                开启后关窗即锁定并清零密钥；关闭后隐藏不锁定，仍受自动锁定约束。
+              </p>
+
+              <label className="check check--inline">
+                <input
+                  type="checkbox"
+                  checked={autostart}
+                  onChange={(event) => void toggleAutostart(event.currentTarget.checked)}
+                />
+                开机自动启动（仅当前用户）
+              </label>
+              <p className="muted">
+                直接读写系统自启项，状态以注册表实际内容为准；安装包的勾选项也会在这里反映出来。
               </p>
 
               {settingsError && (
