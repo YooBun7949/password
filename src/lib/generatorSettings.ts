@@ -1,8 +1,10 @@
-import { DEFAULT_LENGTH, type CharOptions } from "./password";
+import { DEFAULT_LENGTH, DEFAULT_SYMBOLS, normalizeSymbols, type CharOptions } from "./password";
 
 export type GeneratorConfig = {
   length: number;
   options: CharOptions;
+  /** 自定义符号集（去重后的字符串），随参数一起持久化 */
+  symbolChars: string;
 };
 
 export const DEFAULT_GENERATOR_CONFIG: GeneratorConfig = {
@@ -14,6 +16,7 @@ export const DEFAULT_GENERATOR_CONFIG: GeneratorConfig = {
     symbols: true,
     excludeAmbiguous: false,
   },
+  symbolChars: DEFAULT_SYMBOLS,
 };
 
 const STORAGE_KEY = "vault.generator";
@@ -35,6 +38,10 @@ export function loadGeneratorConfig(): GeneratorConfig {
         symbols: options.symbols ?? true,
         excludeAmbiguous: options.excludeAmbiguous ?? false,
       },
+      symbolChars:
+        typeof parsed.symbolChars === "string"
+          ? normalizeSymbols(parsed.symbolChars)
+          : DEFAULT_GENERATOR_CONFIG.symbolChars,
     };
   } catch {
     return DEFAULT_GENERATOR_CONFIG;
@@ -43,7 +50,10 @@ export function loadGeneratorConfig(): GeneratorConfig {
 
 export function saveGeneratorConfig(config: GeneratorConfig) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...config, symbolChars: normalizeSymbols(config.symbolChars) }),
+    );
   } catch {
     // 持久化失败不影响本次使用
   }

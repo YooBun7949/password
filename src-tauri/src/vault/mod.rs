@@ -1,6 +1,7 @@
 //! 密码库加密核心：文件格式、KDF、AEAD、落盘与会话。
 
 pub mod appconfig;
+pub mod autostart;
 pub mod cleanup;
 pub mod clipboard;
 pub mod crypto;

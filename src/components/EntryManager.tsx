@@ -29,7 +29,7 @@ import {
   type HistoryItem,
   type TotpConfig,
 } from "../lib/vault";
-import { generatePassword } from "../lib/password";
+import { checkCharOptions, generatePassword, normalizeSymbols } from "../lib/password";
 import { loadGeneratorConfig } from "../lib/generatorSettings";
 import {
   ChevronIcon,
@@ -836,9 +836,18 @@ function EntryManager({ onChanged }: { onChanged: () => void }) {
 
   const handleGeneratePassword = () => {
     const config = loadGeneratorConfig();
-    const next = generatePassword(config.length, config.options);
+    const issue = checkCharOptions(config.options, config.symbolChars);
+    if (issue) {
+      setError(`随机密码设置不可用：${issue}`);
+      return;
+    }
+    const next = generatePassword(
+      config.length,
+      config.options,
+      normalizeSymbols(config.symbolChars),
+    );
     if (!next) {
-      setError("随机密码页签没有勾选任何字符类型");
+      setError("随机密码设置里没有可用的字符");
       return;
     }
     updateDraft({ password: next });

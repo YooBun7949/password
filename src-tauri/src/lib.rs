@@ -62,20 +62,9 @@ fn spawn_idle_watcher(app: tauri::AppHandle) {
 }
 
 /// 安装时勾选了「开机自启」的话，NSIS 会写一个标记文件；首次启动读取后写入自启项并删除标记。
+/// 没勾选时也会核对注册表里已有的自启项，指向安装程序或失效文件的一律校正/清除。
 fn apply_install_autostart(app: &tauri::AppHandle) {
-    use tauri_plugin_autostart::ManagerExt;
-    let Ok(dir) = app.path().app_config_dir() else {
-        return;
-    };
-    let marker = dir.join("autostart-on-first-run");
-    if !marker.is_file() {
-        return;
-    }
-    match app.autolaunch().enable() {
-        Ok(()) => eprintln!("[autostart] 已按安装选项开启开机自启"),
-        Err(err) => eprintln!("[autostart] 按安装选项开启失败：{err}"),
-    }
-    let _ = std::fs::remove_file(&marker);
+    vault::autostart::apply_install_option(app);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -87,10 +76,6 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
         .manage(VaultState::new())
         .manage(appconfig::SettingsState::default())
         .manage(scan::ScanControl::new())

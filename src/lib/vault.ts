@@ -301,6 +301,20 @@ export type ScanHit = {
   p_cost: number;
   suspected_empty: boolean;
   note: string | null;
+  /** 位于临时目录，随时可能被系统清理 */
+  transient: boolean;
+  /** 扫描结束时回查：文件是否仍存在 */
+  exists: boolean;
+};
+
+export type ScanSkip = {
+  path: string;
+  reason: string;
+};
+
+export type ScanRootReport = {
+  path: string;
+  state: string;
 };
 
 export type ScanProgress = {
@@ -314,6 +328,9 @@ export type ScanDone = {
   elapsed_ms: number;
   cancelled: boolean;
   hits: ScanHit[];
+  roots: ScanRootReport[];
+  skipped: ScanSkip[];
+  skipped_total: number;
 };
 
 export function totpCode(id: string): Promise<TotpCode> {

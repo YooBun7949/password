@@ -602,6 +602,43 @@ textarea::placeholder {
   grid-column: 1 / -1;
 }
 
+/* ---------- 自定义符号 ---------- */
+
+.gen-symbols {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  letter-spacing: 0.04em;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gen-symbols:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.gen-symbols:focus {
+  outline: none;
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--ring-soft);
+}
+
+.gen-symbols:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gen-symbols__note {
+  margin-left: 6px;
+  color: var(--primary);
+}
+
 /* ---------- 强度条 ---------- */
 
 .strength {
@@ -2050,6 +2087,54 @@ textarea::placeholder {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.scan-item__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.scan-cover {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  padding: 8px 12px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.scan-cover summary {
+  cursor: pointer;
+  color: var(--text-soft);
+  font-weight: 550;
+}
+
+.scan-cover ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.scan-cover li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.scan-cover code {
+  font-family: var(--mono);
+  word-break: break-all;
+}
+
+.scan-cover__state {
+  color: var(--warn, var(--text-muted));
 }
 
 @media (max-width: 720px) {

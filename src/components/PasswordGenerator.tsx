@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   MAX_LENGTH,
   MIN_LENGTH,
+  checkCharOptions,
   estimateStrength,
   generatePassword,
   getPoolSize,
+  normalizeSymbols,
   type CharOptions,
   type Strength,
 } from "../lib/password";
@@ -55,27 +57,33 @@ function StrengthMeter({ strength }: { strength: Strength }) {
 function PasswordGenerator() {
   const [length, setLength] = useState(INITIAL_CONFIG.length);
   const [options, setOptions] = useState<CharOptions>(INITIAL_CONFIG.options);
+  const [symbolChars, setSymbolChars] = useState(INITIAL_CONFIG.symbolChars);
+  const [symbolNotice, setSymbolNotice] = useState("");
   const [password, setPassword] = useState(() =>
-    generatePassword(INITIAL_CONFIG.length, INITIAL_CONFIG.options),
+    generatePassword(INITIAL_CONFIG.length, INITIAL_CONFIG.options, INITIAL_CONFIG.symbolChars),
   );
   const [copyState, setCopyState] = useState<CopyState>("idle");
 
-  const poolSize = useMemo(() => getPoolSize(options), [options]);
+  const normalizedSymbols = useMemo(() => normalizeSymbols(symbolChars), [symbolChars]);
+  const issue = useMemo(() => checkCharOptions(options, symbolChars), [options, symbolChars]);
+  const poolSize = useMemo(() => getPoolSize(options, normalizedSymbols), [options, normalizedSymbols]);
   const strength = useMemo(() => estimateStrength(password, poolSize), [password, poolSize]);
 
   // 参数同步到本地存储：条目编辑弹窗里的「生成」按同一份参数出密码
   useEffect(() => {
-    saveGeneratorConfig({ length, options });
-  }, [length, options]);
+    saveGeneratorConfig({ length, options, symbolChars: normalizedSymbols });
+  }, [length, options, normalizedSymbols]);
 
   const regenerate = useCallback(() => {
-    setPassword(generatePassword(length, options));
+    setPassword(
+      issue ? "" : generatePassword(length, options, normalizedSymbols),
+    );
     setCopyState("idle");
-  }, [length, options]);
+  }, [length, options, normalizedSymbols, issue]);
 
   useEffect(() => {
-    setPassword(generatePassword(length, options));
-  }, [length, options]);
+    setPassword(issue ? "" : generatePassword(length, options, normalizedSymbols));
+  }, [length, options, normalizedSymbols, issue]);
 
   useEffect(() => {
     if (copyState === "idle") return;
@@ -85,6 +93,18 @@ function PasswordGenerator() {
 
   const toggleOption = (key: keyof CharOptions) => {
     setOptions((prev) => ({ ...prev, [key]: !prev[key] }));
+    setSymbolNotice("");
+  };
+
+  // 失焦时自动去空白、去重，避免出现「符号位是空的」这种无效配置
+  const handleSymbolBlur = () => {
+    const next = normalizeSymbols(symbolChars);
+    if (next !== symbolChars) {
+      setSymbolChars(next);
+      setSymbolNotice(
+        next.length === 0 ? "符号集已清空" : "已自动去除空白与重复符号",
+      );
+    }
   };
 
   const handleCopy = async () => {
@@ -105,7 +125,7 @@ function PasswordGenerator() {
       </header>
 
       <div className={password ? "gen-result" : "gen-result gen-result--empty"}>
-        <code aria-live="polite">{password || "请至少勾选一类字符"}</code>
+        <code aria-live="polite">{password || issue || "请至少勾选一类字符"}</code>
         <StrengthMeter strength={strength} />
       </div>
 
@@ -162,6 +182,31 @@ function PasswordGenerator() {
             </label>
           ))}
         </div>
+      </div>
+
+      <div className="gen-section">
+        <div className="gen-label">
+          <label htmlFor="symbol-chars">自定义符号</label>
+          <span className="len-value">{normalizedSymbols.length} 个</span>
+        </div>
+        <input
+          id="symbol-chars"
+          className="gen-symbols"
+          value={symbolChars}
+          onChange={(event) => {
+            setSymbolChars(event.currentTarget.value);
+            setSymbolNotice("");
+          }}
+          onBlur={handleSymbolBlur}
+          disabled={!options.symbols}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder="例如 !@#$%^&*"
+        />
+        <p className="muted">
+          可改成任意符号，自动去重；勾选「符号」后这里不能为空，留空会提示而不是生成空符号位。
+          {symbolNotice && <span className="gen-symbols__note">{symbolNotice}</span>}
+        </p>
       </div>
     </section>
   );

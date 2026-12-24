@@ -1,7 +1,8 @@
 const LOWERCASE = "abcdefghijklmnopqrstuvwxyz";
 const UPPERCASE = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const NUMBERS = "0123456789";
-const SYMBOLS = "!@#$%^&*()-_=+[]{}:,.?/";
+/** 默认符号集：生成器里可以改成任意自定义符号 */
+export const DEFAULT_SYMBOLS = "!@#$%^&*()-_=+[]{}:,.?/";
 const AMBIGUOUS = "0Oo1lI|";
 
 export type CharOptions = {
@@ -20,8 +21,32 @@ const SETS: Array<{ key: keyof Omit<CharOptions, "excludeAmbiguous">; chars: str
   { key: "lowercase", chars: LOWERCASE },
   { key: "uppercase", chars: UPPERCASE },
   { key: "numbers", chars: NUMBERS },
-  { key: "symbols", chars: SYMBOLS },
+  { key: "symbols", chars: DEFAULT_SYMBOLS },
 ];
+
+/** 自定义符号集：去掉空白并去重，保持输入顺序 */
+export function normalizeSymbols(text: string): string {
+  const seen = new Set<string>();
+  let output = "";
+  for (const char of text.replace(/\s+/g, "")) {
+    if (seen.has(char)) continue;
+    seen.add(char);
+    output += char;
+  }
+  return output;
+}
+
+/** 生成前校验：返回错误文案，null 表示参数可用 */
+export function checkCharOptions(options: CharOptions, symbols: string): string | null {
+  const types = [options.lowercase, options.uppercase, options.numbers, options.symbols].filter(
+    Boolean,
+  ).length;
+  if (types === 0) return "请至少勾选一类字符";
+  if (options.symbols && normalizeSymbols(symbols).length === 0) {
+    return "已勾选符号但符号集为空：请填写符号，或取消勾选「符号」";
+  }
+  return null;
+}
 
 /** 拒绝采样取随机整数，避免取模偏差 */
 function randomInt(max: number): number {
@@ -37,18 +62,19 @@ function randomInt(max: number): number {
 }
 
 /** 按勾选项得到可用字符集（已剔除易混字符） */
-function getPools(options: CharOptions): string[] {
+function getPools(options: CharOptions, symbols: string): string[] {
   return SETS.filter((set) => options[set.key])
-    .map((set) =>
-      options.excludeAmbiguous
-        ? [...set.chars].filter((c) => !AMBIGUOUS.includes(c)).join("")
-        : set.chars,
-    )
+    .map((set) => {
+      const chars = set.key === "symbols" ? symbols : set.chars;
+      return options.excludeAmbiguous
+        ? [...chars].filter((c) => !AMBIGUOUS.includes(c)).join("")
+        : chars;
+    })
     .filter((pool) => pool.length > 0);
 }
 
-export function getPoolSize(options: CharOptions): number {
-  return getPools(options).reduce((sum, pool) => sum + pool.length, 0);
+export function getPoolSize(options: CharOptions, symbols: string = DEFAULT_SYMBOLS): number {
+  return getPools(options, symbols).reduce((sum, pool) => sum + pool.length, 0);
 }
 
 /** 估算一段已有文本（如主密码）的字符池大小，用于强度提示 */
@@ -57,12 +83,16 @@ export function poolSizeForText(text: string): number {
   if (/[a-z]/.test(text)) size += LOWERCASE.length;
   if (/[A-Z]/.test(text)) size += UPPERCASE.length;
   if (/[0-9]/.test(text)) size += NUMBERS.length;
-  if (/[^a-zA-Z0-9]/.test(text)) size += SYMBOLS.length;
+  if (/[^a-zA-Z0-9]/.test(text)) size += DEFAULT_SYMBOLS.length;
   return size;
 }
 
-export function generatePassword(length: number, options: CharOptions): string {
-  const pools = getPools(options);
+export function generatePassword(
+  length: number,
+  options: CharOptions,
+  symbols: string = DEFAULT_SYMBOLS,
+): string {
+  const pools = getPools(options, normalizeSymbols(symbols));
   if (pools.length === 0) return "";
 
   const all = pools.join("");

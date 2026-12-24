@@ -1,8 +1,10 @@
 ; 安装/卸载自定义行为
-; 1) 安装最后一步提供「开机自动启动」勾选项（默认不勾），勾选时只写一个标记文件，
-;    真正的自启注册表项由应用在首次启动时通过 tauri-plugin-autostart 写入，
-;    这样注册表内容与插件行为完全一致。
-; 2) 卸载时清掉自启项与标记，避免残留开机启动。
+; 1) 安装完成后把安装目录记到 %APPDATA%\com.password.vault\install-dir，
+;    应用写自启项时以此为唯一权威路径，保证注册表指向的是安装后的主程序，
+;    安装包自身永远不会被写成自启项。
+; 2) 安装最后一步提供「开机自动启动」勾选项（默认不勾），勾选时只写一个标记文件，
+;    真正的自启注册表项由应用在首次启动时写入。
+; 3) 卸载时清掉自启项与两个标记，避免残留开机启动。
 
 !include "nsDialogs.nsh"
 
@@ -36,12 +38,20 @@ Function AutoStartPageLeave
   ${EndIf}
 FunctionEnd
 
+!macro NSIS_HOOK_POSTINSTALL
+  ; 只记录安装目录，不写 Run：自启项的写入与校验统一由应用负责
+  CreateDirectory "$APPDATA\com.password.vault"
+  FileOpen $0 "$APPDATA\com.password.vault\install-dir" w
+  FileWrite $0 "$INSTDIR"
+  FileClose $0
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
-  ; 自启项的值名取产品名「密码库」（tauri-plugin-autostart 用 package_info().name），
-  ; 这里同时清掉旧名称与任务管理器的启用记录，避免卸载后仍开机启动。
+  ; 自启项的值名取产品名「密码库」，这里同时清掉旧名称与任务管理器的启用记录
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "密码库"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "密码库"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "password-vault"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "password-vault"
   Delete "$APPDATA\com.password.vault\autostart-on-first-run"
+  Delete "$APPDATA\com.password.vault\install-dir"
 !macroend
