@@ -367,7 +367,7 @@ pub fn run(
     }
 }
 
-/// 预设扫描根目录：%TEMP%、当前工作目录、桌面/下载/文档、H:\development
+/// 预设扫描根目录：%TEMP%、当前工作目录、桌面/下载/文档（不写死任何具体盘符）
 pub fn preset_roots() -> Vec<String> {
     let mut roots: Vec<String> = Vec::new();
     let mut push = |path: PathBuf| {
@@ -389,7 +389,6 @@ pub fn preset_roots() -> Vec<String> {
         push(home.join("Downloads"));
         push(home.join("Documents"));
     }
-    push(PathBuf::from(r"H:\development"));
 
     roots.retain(|path| Path::new(path).is_dir());
     roots

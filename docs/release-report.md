@@ -3,7 +3,7 @@
 - 版本：0.1.0（Windows 10/11 x64，Tauri 2 + React 19 + WebView2）
 - 基线：`03af7c4`（上一轮 release 产物：`password-vault.exe` 5,840,896 B、在线安装包 2,004,690 B）
 - 本轮代码签名未接入（无证书），已在「签名待办」中列出所需材料与接入点
-- 验证数据均在独立临时库 `%TEMP%\perf-1000.vault`（1000 条条目、Argon2id 64 MiB / t=3 / p=4）上采集，未触碰真实库 `H:\password\密码库.vault`
+- 验证数据均在独立临时库 `%TEMP%\perf-1000.vault`（1000 条条目、Argon2id 64 MiB / t=3 / p=4）上采集，未触碰真实库（`<你的库路径>`）
 - 第二轮验收修复（自启目标写错、扫描定位、自定义符号）见第 5 章；三项修复均在重新打包的在线安装包上实测
 
 ---
@@ -201,7 +201,7 @@ WM_CLOSE（关窗）→ 进程存活     窗口可见=false
 1. `tauri-plugin-autostart` 在插件 setup 时把 `current_exe()` 固定成自启目标（`tauri-plugin-autostart-2.7.0/src/lib.rs:233-237`）。只要这一次运行的不是安装目录里的主程序，写进注册表的就永久是那个路径。上一轮验证时应用是从打包输出目录启动的，机器上实测到的遗留值就是
 
    ```
-   HKCU\...\Run\密码库 = "H:\development\Work_tree\2026\password\release\密码库\password-vault.exe"
+   HKCU\...\Run\密码库 = "<仓库根>\release\密码库\password-vault.exe"
    ```
 
    指向构建产物目录而不是安装后的程序。
@@ -218,21 +218,21 @@ WM_CLOSE（关窗）→ 进程存活     窗口可见=false
 **实测证据**（在线安装包 `密码库_0.1.0_x64-setup.exe`，静默 `/S`）
 
 ```
-安装后 install-dir 标记 = C:\Users\Max_Ji\AppData\Local\密码库
+安装后 install-dir 标记 = %LOCALAPPDATA%\密码库
 安装后 HKCU\...\Run\密码库 = （不存在）            ← 安装包不注册自启项
 写首启动标记（等价勾选「开机自动启动」）→ 启动应用
-首启动后 Run 值 = "C:\Users\Max_Ji\AppData\Local\密码库\password-vault.exe"
+首启动后 Run 值 = "%LOCALAPPDATA%\密码库\password-vault.exe"
   路径存在 = True；不含 setup/installer 字样；StartupApproved\Run\密码库 = 02 00 00 00 00 00 00 00 00 00 00 00
   标记文件已被消费（autostart-on-first-run 删除）
-直接执行该 Run 值 → 进程路径 = C:\Users\Max_Ji\AppData\Local\密码库\password-vault.exe
+直接执行该 Run 值 → 进程路径 = %LOCALAPPDATA%\密码库\password-vault.exe
 设置开关 set_autostart(false) → 返回 false；Run 与 StartupApproved 值均被删除
 设置开关 set_autostart(true)  → 返回 true；注册表值 = 安装目录主程序（开关与注册表逐字一致）
 注入坏值（把 Run 改成 …\密码库_0.1.0_x64-setup.exe）→ 重启应用后自动校正：
   [autostart] 发现无效自启项："…\密码库_0.1.0_x64-setup.exe"
-  [autostart] HKCU\...\Run "密码库" = "C:\Users\Max_Ji\AppData\Local\密码库\password-vault.exe"
+  [autostart] HKCU\...\Run "密码库" = "%LOCALAPPDATA%\密码库\password-vault.exe"
   [autostart] 已校正为安装目录里的主程序
 从 %TEMP%\pv-fake\password-vault.exe 启动（模拟「从安装包目录运行」）→ set_autostart(true) 后
-  Run 仍为 "C:\Users\Max_Ji\AppData\Local\密码库\password-vault.exe"（不再被运行位置劫持）
+  Run 仍为 "%LOCALAPPDATA%\密码库\password-vault.exe"（不再被运行位置劫持）
 卸载 → 安装目录删除；Run / StartupApproved 值清空；install-dir 与 autostart 标记删除；用户数据保留
 ```
 
@@ -242,7 +242,7 @@ WM_CLOSE（关窗）→ 进程存活     窗口可见=false
 
 **根因**
 
-1. `reveal_in_explorer` 用 `Command::arg("/select,<path>")`，路径含空格时 Rust 会再包一层引号（`"/select,C:\a b\x.vault"`），explorer 解析失败，只打开默认目录，用户「找不到对应 .vault」；同时缺少对完整路径的复制入口。
+1. `reveal_in_explorer` 用 `Command::arg("/select,<path>")`，路径含空格时 Rust 会再包一层引号（`"/select,<含空格的路径>.vault"`），explorer 解析失败，只打开默认目录，用户「找不到对应 .vault」；同时缺少对完整路径的复制入口。
 2. 命中文件没有存在性校验：扫描到 `%TEMP%` 里的副本后即使已被清理，结果仍显示为有效文件。
 3. 跳过的目录原来直接 `continue`，既不在结果里也不写日志；`SKIP_DIRS` 与实际目录名**大小写敏感**比较，`$Recycle.Bin`、`System Volume Information` 实际上会被当成普通目录扫描。
 
@@ -257,16 +257,16 @@ WM_CLOSE（关窗）→ 进程存活     窗口可见=false
 
 ```
 扫描完成：检查 2 个文件，命中 2 个密码库，耗时 0.01 秒，跳过 2 个目录
-命中 1: H:\development\Work_tree\2026\password\tmp-scan\工作 副本.vault
-命中 2: C:\Users\Max_Ji\AppData\Local\Temp\扫描 测试\子 目录\密码 库.vault  [临时目录，可能被清理]
+命中 1: <仓库根>\tmp-scan\工作 副本.vault
+命中 2: %TEMP%\扫描 测试\子 目录\密码 库.vault  [临时目录，可能被清理]
 扫描覆盖情况：
-  H:\development\Work_tree\2026\password\tmp-scan                     已扫描
-  C:\Users\Max_Ji\AppData\Local\Temp\扫描 测试                        已扫描
-  H:\不存在的 目录                                                    目录不存在
-  H:\development\Work_tree\2026\password\tmp-scan\$Recycle.Bin        回收站，默认跳过
-  C:\Users\Max_Ji\AppData\Local\Temp\扫描 测试\无权限目录              无法读取（拒绝访问。 (os error 5)）
-点击「打开所在文件夹」→ explorer 实际选中项 = H:\...\tmp-scan\工作 副本.vault（Shell.Application FocusedItem.Path）
-点击「复制路径」→ 剪贴板 = H:\development\Work_tree\2026\password\tmp-scan\工作 副本.vault
+  <仓库根>\tmp-scan                     已扫描
+  %TEMP%\扫描 测试                        已扫描
+  <不存在的目录>                                                    目录不存在
+  <仓库根>\tmp-scan\$Recycle.Bin        回收站，默认跳过
+  %TEMP%\扫描 测试\无权限目录              无法读取（拒绝访问。 (os error 5)）
+点击「打开所在文件夹」→ explorer 实际选中项 = <仓库根>\tmp-scan\工作 副本.vault（Shell.Application FocusedItem.Path）
+点击「复制路径」→ 剪贴板 = <仓库根>\tmp-scan\工作 副本.vault
 删除命中文件后再点「打开所在文件夹」→ 提示「文件已不存在」，该行打上「文件已不存在」标记
 ```
 

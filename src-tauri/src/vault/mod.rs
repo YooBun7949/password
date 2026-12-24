@@ -106,6 +106,20 @@ mod tests {
         dir
     }
 
+    /// 测试夹具的主密码：优先读环境变量 `PV_FIXTURE_PASSWORD`，否则随机生成。
+    /// 仓库里不保存任何固定口令，夹具也只写到 `%TEMP%`。
+    fn fixture_password() -> Vec<u8> {
+        match std::env::var("PV_FIXTURE_PASSWORD") {
+            Ok(value) if !value.is_empty() => value.into_bytes(),
+            _ => crypto::random_array::<24>()
+                .expect("random")
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+                .into_bytes(),
+        }
+    }
+
     /// 造一个 19 MiB 旧参数的 v1 库，验证「读得动 → 提示升级 → 保存后 header 变 64 MiB 且数据完好」
     #[test]
     fn v1_old_kdf_upgrade_roundtrip() {
@@ -119,8 +133,8 @@ mod tests {
             t_cost: 2,
             p_cost: 1,
         };
-        let password = b"correct horse battery staple";
-        let old_key = kdf::derive_enc_key(password, &salt, &vault_id, &old_params).expect("kdf");
+        let password = fixture_password();
+        let old_key = kdf::derive_enc_key(&password, &salt, &vault_id, &old_params).expect("kdf");
 
         let doc = sample_doc(&vault_id);
         let mut header = Header::new(
@@ -151,7 +165,7 @@ mod tests {
         assert!(params.needs_upgrade());
 
         // ② 用旧参数解锁，数据完好
-        let key = kdf::derive_enc_key(password, &file.header.salt, &file.header.vault_id, &params)
+        let key = kdf::derive_enc_key(&password, &file.header.salt, &file.header.vault_id, &params)
             .expect("derive old");
         let loaded = open_doc(&path, &key);
         assert_eq!(loaded.entries.len(), 1);
@@ -160,7 +174,7 @@ mod tests {
         // ③ 保存时按当前策略重写：header 变 v2 + 64 MiB，数据仍然完好
         let new_salt = crypto::random_array::<32>().expect("new salt");
         let new_key = kdf::derive_enc_key(
-            password,
+            &password,
             &new_salt,
             &file.header.vault_id,
             &kdf::KdfParams::POLICY,
@@ -243,8 +257,8 @@ mod tests {
 
         let salt = crypto::random_array::<32>().expect("salt");
         let vault_id = crypto::random_array::<16>().expect("vault id");
-        let password = b"Perf-Master-2026";
-        let key = kdf::derive_enc_key(password, &salt, &vault_id, &kdf::KdfParams::POLICY)
+        let password = fixture_password();
+        let key = kdf::derive_enc_key(&password, &salt, &vault_id, &kdf::KdfParams::POLICY)
             .expect("derive");
 
         let mut doc = VaultDoc::new("性能夹具库".to_string(), &vault_id, 300);
@@ -294,10 +308,11 @@ mod tests {
         let (header_bytes, ciphertext) = seal(&doc, &key, &mut header);
         store::write_atomic(&path, &header_bytes, &ciphertext).expect("write fixture");
         eprintln!(
-            "[perf] 夹具已写入 {}（{} 条，{} 字节）",
+            "[perf] 夹具已写入 {}（{} 条，{} 字节），本次夹具口令：{}",
             path.display(),
             doc.entries.len(),
-            std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+            std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+            String::from_utf8_lossy(&password)
         );
     }
 }
